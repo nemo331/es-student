@@ -437,18 +437,27 @@ static void cmd_cap_dump(const command_t *command)
            (double)capture.handler_percent);
 
     // затем коды строками cap: по 16
-    for (uint32_t i = 0; i < capture.count; i++)
+    for (uint32_t i = 0; i < capture.count; i += CAP_PRINT_PER_LINE)
     {
+        // в последней строке кодов меньше
+        uint32_t in_line = capture.count - i;
+
+        if (in_line > CAP_PRINT_PER_LINE)
+        {
+            in_line = CAP_PRINT_PER_LINE;
+        }
+
         printf("cap:");
 
-        for (uint32_t j = 0; j < CAP_PRINT_PER_LINE && i < capture.count; j++, i++)
+        for (uint32_t j = 0; j < in_line; j++)
         {
-            printf(" %u", (unsigned)capture.samples[i]);
+            printf(" %u", (unsigned)capture.samples[i + j]);
         }
 
         printf("\n");
     }
 }
+
 
 // ---- команды профилирования ----
 
