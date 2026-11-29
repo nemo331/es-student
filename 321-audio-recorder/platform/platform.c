@@ -34,6 +34,23 @@ static bool blink_running;
 static volatile bool blink_on;
 static volatile uint32_t blink_toggles;
 
+// кто сейчас работает с АЦП; меняют и функции, и обработчики прерываний
+typedef enum {
+    ADC_FREE,
+    ADC_CAPTURE,
+} adc_user_t;
+
+static volatile adc_user_t adc_user;
+
+static repeating_timer_t capture_timer;
+static uint16_t capture_samples[PLATFORM_CAPTURE_MAX];
+static uint32_t capture_times[PLATFORM_CAPTURE_MAX];
+static uint32_t capture_count;
+static uint32_t capture_period_us;
+static volatile uint32_t capture_index;
+static volatile uint32_t capture_handler_us;
+static volatile bool capture_finished;
+
 void platform_init(void)
 {
     // инициализируем стандартный ввод-вывод
@@ -102,6 +119,8 @@ float platform_temp_read(void)
     return 27.0f - (voltage_v - TEMP_SENSOR_27C_V) / TEMP_SENSOR_SLOPE_V;
 }
 
+// ---- мигание по будильнику ----
+
 // обработчик будильника индикатора: его вызывает прерывание таймера
 // посреди чужой итерации суперцикла, поэтому в нём три строки и ни
 // одного вывода в порт
@@ -144,4 +163,113 @@ uint32_t platform_blink_stop(void)
     blink_on = false;
     gpio_put(PLATFORM_LED_PIN, 0);
     return blink_toggles;
+}
+
+// ---- захват отсчётов по будильнику ----
+
+// обработчик будильника захвата: время и отсчёт, затем время своей работы
+static bool on_capture(repeating_timer_t *timer)
+{
+    uint32_t start_us = time_us_32();
+    capture_times[capture_index] = start_us;
+    capture_samples[capture_index] = adc_read();
+    capture_index++;
+    capture_handler_us += time_us_32() - start_us;
+
+    if (capture_index < capture_count)
+    {
+        return true;
+    }
+
+    // захват окончен: АЦП свободен, будильник снимается
+    adc_user = ADC_FREE;
+    capture_finished = true;
+    return false;
+}
+
+bool platform_capture_start(uint32_t count, uint32_t period_us)
+{
+    if (adc_user != ADC_FREE || count == 0 || count > PLATFORM_CAPTURE_MAX || period_us == 0)
+    {
+        return false;
+    }
+
+    adc_select_input(ADC_CHANNEL);
+    capture_count = count;
+    capture_period_us = period_us;
+    capture_index = 0;
+    capture_handler_us = 0;
+    capture_finished = false;
+    adc_user = ADC_CAPTURE;
+
+    if (!add_repeating_timer_us(-(int64_t)period_us, on_capture, NULL, &capture_timer))
+    {
+        adc_user = ADC_FREE;
+        return false;
+    }
+    return true;
+}
+
+bool platform_adc_busy(void)
+{
+    return adc_user != ADC_FREE;
+}
+
+// захват запускали, и набраны все отсчёты
+bool platform_capture_done(void)
+{
+    return capture_finished;
+}
+
+void platform_capture_get(platform_capture_t *capture)
+{
+    if (capture == NULL)
+    {
+        return;
+    }
+
+    capture->samples = capture_samples;
+    capture->count = capture_index;
+    capture->period_us = capture_period_us;
+    capture->min_interval_us = 0;
+    capture->max_interval_us = 0;
+    capture->handler_percent = 0.0f;
+
+    // у одного отсчёта интервалов нет
+    if (capture->count < 2)
+    {
+        return;
+    }
+
+    // по разностям соседних времён — наименьший и наибольший интервал
+    uint32_t min_interval = capture_times[1] - capture_times[0];
+    uint32_t max_interval = min_interval;
+
+    for (uint32_t i = 2; i < capture->count; i++)
+    {
+        uint32_t interval = capture_times[i] - capture_times[i - 1];
+
+        if (interval < min_interval)
+        {
+            min_interval = interval;
+        }
+
+        if (interval > max_interval)
+        {
+            max_interval = interval;
+        }
+    }
+
+    capture->min_interval_us = min_interval;
+    capture->max_interval_us = max_interval;
+
+    // доля обработчика — его общее время в процентах от времени
+    // между первым и последним отсчётом; вход в прерывание и работа
+    // пула SDK сюда не входят, настоящая цена для ядра выше
+    uint64_t span_us = capture_times[capture->count - 1] - capture_times[0];
+
+    if (span_us > 0)
+    {
+        capture->handler_percent = (float)capture_handler_us * 100.0f / (float)span_us;
+    }
 }

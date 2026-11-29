@@ -20,6 +20,15 @@
 // период телеметрии по умолчанию
 #define TELEMETRY_DEFAULT_PERIOD_MS 100
 
+// минимальный период захвата, микросекунды
+#define CAPTURE_MIN_PERIOD_US 10
+
+// кодов в одной строке cap_dump
+#define CAP_PRINT_PER_LINE 16
+
+// захват уже запускали: для ответа error: no capture на cap_dump
+static bool capture_was_started;
+
 // разбирает десятичное число: только цифры, от 0 до 4 294 967 295.
 // Знак, посторонние символы и переполнение — ошибка записи
 static bool parse_u32(const char *text, uint32_t *value)
@@ -61,7 +70,6 @@ static void cmd_info(const command_t *command)
     device_info_t info;
     device_get_info(&info);
 
-    // восемь строк в порядке таблицы приложения Б
     printf("name: %s\n", FIRMWARE_NAME);
     printf("version: %s\n", FIRMWARE_VERSION);
     printf("project: %s\n", FIRMWARE_PROJECT);
@@ -81,7 +89,6 @@ static void cmd_uptime(const command_t *command)
 
 // ---- команды светодиода: единый формат ответа ----
 
-// имя состояния для ответа
 static const char *led_state_name(led_state_t state)
 {
     switch (state)
@@ -99,7 +106,6 @@ static const char *led_state_name(led_state_t state)
     return "?";
 }
 
-// печатает состояние светодиода: led: <состояние>, period <N> ms
 static void print_led(void)
 {
     printf("led: %s, period %u ms\n",
@@ -133,7 +139,6 @@ static void cmd_led_blink(const command_t *command)
 
 static void cmd_led_period(const command_t *command)
 {
-    // период в миллисекундах — обязательный аргумент
     if (command->argc != 1)
     {
         printf("error: usage led_period <period_ms>\n");
@@ -144,7 +149,6 @@ static void cmd_led_period(const command_t *command)
 
     if (!parse_u32(command->argv[0], &period))
     {
-        // знак, посторонние символы или переполнение — ошибка записи
         printf("error: usage led_period <period_ms>\n");
         return;
     }
@@ -173,8 +177,6 @@ static void cmd_button(const command_t *command)
 
 static void cmd_pi_start(const command_t *command)
 {
-    // число членов ряда — необязательный аргумент; argc считает только
-    // аргументы, имя команды в них не входит
     uint32_t terms = PI_TASK_DEFAULT_TERMS;
 
     if (command->argc > 1)
@@ -241,7 +243,13 @@ static void cmd_pi(const command_t *command)
 
 static void cmd_tm_start(const command_t *command)
 {
-    // период — необязательный аргумент
+    // пока АЦП занят захватом, телеметрию не запускать
+    if (platform_adc_busy())
+    {
+        printf("error: adc busy\n");
+        return;
+    }
+
     uint32_t period = TELEMETRY_DEFAULT_PERIOD_MS;
 
     if (command->argc > 1)
@@ -256,7 +264,6 @@ static void cmd_tm_start(const command_t *command)
         return;
     }
 
-    // период отклоняет сама задача — проверка принадлежит ей
     if (!telemetry_task_start(period))
     {
         printf("error: period_ms must be at least 10\n");
@@ -286,25 +293,34 @@ void api_print_telemetry(const telemetry_record_t *record)
 
 // ---- команды измерений ----
 
-// напряжение на GP26 у platform, ответ voltage: <напряжение> V
 static void cmd_get_voltage(const command_t *command)
 {
     (void)command;
 
+    if (platform_adc_busy())
+    {
+        printf("error: adc busy\n");
+        return;
+    }
+
     printf("voltage: %.3f V\n", platform_voltage_read());
 }
 
-// температура кристалла у platform, ответ temp: <температура> C
 static void cmd_get_temp(const command_t *command)
 {
     (void)command;
+
+    if (platform_adc_busy())
+    {
+        printf("error: adc busy\n");
+        return;
+    }
 
     printf("temp: %.1f C\n", platform_temp_read());
 }
 
 // ---- команды заряда RC-цепи ----
 
-// заряд RC-цепи у platform, ответ charge: on | off
 static void cmd_charge_on(const command_t *command)
 {
     (void)command;
@@ -325,7 +341,6 @@ static void cmd_charge_off(const command_t *command)
 
 static void cmd_timer_blink_start(const command_t *command)
 {
-    // период в миллисекундах — обязательный аргумент
     if (command->argc != 1)
     {
         printf("error: usage timer_blink_start <period_ms>\n");
@@ -340,7 +355,6 @@ static void cmd_timer_blink_start(const command_t *command)
         return;
     }
 
-    // период отклоняет сам platform
     if (!platform_blink_start(period))
     {
         printf("error: period_ms must be 10..60000\n");
@@ -360,6 +374,80 @@ static void cmd_timer_blink_stop(const command_t *command)
 
     uint32_t toggles = platform_blink_stop();
     printf("timer_blink: stopped, %u toggles\n", (unsigned)toggles);
+}
+
+// ---- команды захвата ----
+
+static void cmd_cap_start(const command_t *command)
+{
+    // аргументов не два или не числа — ошибка записи
+    if (command->argc != 2)
+    {
+        printf("error: usage cap_start <N> <period_us>\n");
+        return;
+    }
+
+    uint32_t count;
+    uint32_t period_us;
+
+    if (!parse_u32(command->argv[0], &count) || !parse_u32(command->argv[1], &period_us))
+    {
+        printf("error: usage cap_start <N> <period_us>\n");
+        return;
+    }
+
+    if (count == 0 || count > PLATFORM_CAPTURE_MAX || period_us < CAPTURE_MIN_PERIOD_US)
+    {
+        printf("error: N must be 1..%u, period_us at least %u\n",
+               (unsigned)PLATFORM_CAPTURE_MAX, (unsigned)CAPTURE_MIN_PERIOD_US);
+        return;
+    }
+
+    // cap_start не запускается и во время телеметрии
+    if (telemetry_task_get_state() == TELEMETRY_STATE_RUN || !platform_capture_start(count, period_us))
+    {
+        printf("error: adc busy\n");
+        return;
+    }
+
+    capture_was_started = true;
+
+    printf("capture: started, %u samples, period %u us\n", (unsigned)count, (unsigned)period_us);
+}
+
+static void cmd_cap_dump(const command_t *command)
+{
+    (void)command;
+
+    if (!capture_was_started)
+    {
+        printf("error: no capture\n");
+        return;
+    }
+
+    platform_capture_t capture;
+    platform_capture_get(&capture);
+
+    // первой строкой интервалы и доля обработчика
+    printf("capture: %u samples, period %u us, interval %u..%u us, handler %.1f %%\n",
+           (unsigned)capture.count,
+           (unsigned)capture.period_us,
+           (unsigned)capture.min_interval_us,
+           (unsigned)capture.max_interval_us,
+           (double)capture.handler_percent);
+
+    // затем коды строками cap: по 16
+    for (uint32_t i = 0; i < capture.count; i++)
+    {
+        printf("cap:");
+
+        for (uint32_t j = 0; j < CAP_PRINT_PER_LINE && i < capture.count; j++, i++)
+        {
+            printf(" %u", (unsigned)capture.samples[i]);
+        }
+
+        printf("\n");
+    }
 }
 
 // ---- команды профилирования ----
@@ -407,8 +495,6 @@ static void cmd_help(const command_t *command)
     (void)command;
 }
 
-// справки help и info взяты из примера приложения Б дословно;
-// остальные — в том же стиле
 const api_command_t api_commands[] = {
     { "help",              "list of commands",               cmd_help },
     { "info",              "device passport",                cmd_info },
@@ -430,6 +516,8 @@ const api_command_t api_commands[] = {
     { "charge_off",        "set charge output low",          cmd_charge_off },
     { "timer_blink_start", "blink led by timer: timer_blink_start <period_ms>", cmd_timer_blink_start },
     { "timer_blink_stop",  "stop timer blink, number of toggles", cmd_timer_blink_stop },
+    { "cap_start",         "capture ADC samples: cap_start <N> <period_us>", cmd_cap_start },
+    { "cap_dump",          "print capture result and samples", cmd_cap_dump },
 };
 
 const uint32_t api_command_count = sizeof(api_commands) / sizeof(api_commands[0]);
