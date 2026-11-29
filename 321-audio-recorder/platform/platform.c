@@ -4,6 +4,8 @@
 #include "hardware/timer.h"
 #include "hardware/dma.h"
 #include "hardware/irq.h"
+#include "hardware/pwm.h"
+#include "hardware/clocks.h"
 
 // выводы прибора: их знает только этот файл
 #define PLATFORM_LED_PIN    PICO_DEFAULT_LED_PIN
@@ -11,6 +13,12 @@
 
 // вывод, через резистор заряжающий конденсатор RC-цепи
 #define CHARGE_PIN 22
+
+// вывод тона, его меандр делает модуль ШИМ
+#define TONE_PIN 20
+
+// счёт ШИМ тона: делитель приводит clk_sys к 1 МГц, счётчик считает микросекунды
+#define TONE_COUNT_HZ 1000000
 
 // вход АЦП: вывод GP26, канал 0
 #define ADC_PIN 26
@@ -167,6 +175,15 @@ void platform_init(void)
     gpio_init(CHARGE_PIN);
     gpio_set_dir(CHARGE_PIN, GPIO_OUT);
     gpio_put(CHARGE_PIN, false);
+
+    // тон: GP20 отдан модулю ШИМ, делитель приводит счёт к 1 МГц,
+    // порог 0 — пока тон не нужен, на выводе держится ноль
+    gpio_set_function(TONE_PIN, GPIO_FUNC_PWM);
+    uint slice = pwm_gpio_to_slice_num(TONE_PIN);
+    pwm_set_clkdiv(slice, (float)clock_get_hz(clk_sys) / TONE_COUNT_HZ);
+    pwm_set_wrap(slice, TONE_COUNT_HZ - 1);
+    pwm_set_chan_level(slice, pwm_gpio_to_channel(TONE_PIN), 0);
+    pwm_set_enabled(slice, true);
 
     // АЦП: сброс и включение модуля, затем отдача вывода аналоговому
     // входу — она отключает у вывода цифровую часть и подтяжки,
@@ -509,4 +526,35 @@ void platform_write(const void *data, uint32_t bytes)
 {
     // false, false — без перевода строки в конце и без замены \n на \r\n
     stdio_put_string((const char *)data, (int)bytes, false, false);
+}
+
+// ---- генератор тона на ШИМ ----
+
+bool platform_tone_set(uint32_t freq_hz)
+{
+    uint slice = pwm_gpio_to_slice_num(TONE_PIN);
+
+    // 0 — тон выключен, порог 0 держит на выводе ноль;
+    // модуль не выключаем: при следующей ноте он уже работает
+    if (freq_hz == 0)
+    {
+        pwm_set_chan_level(slice, pwm_gpio_to_channel(TONE_PIN), 0);
+        return true;
+    }
+
+    if (freq_hz < 20 || freq_hz > 20000)
+    {
+        return false;
+    }
+
+    // период в микросекундах: счётчик считает по одной;
+    // TOP — период минус один, порог — половина периода, это меандр.
+    // TOP и порог применяются в конце текущего периода, между нотами
+    // не останется обрезанного импульса
+    uint32_t period_us = TONE_COUNT_HZ / freq_hz;
+
+    pwm_set_wrap(slice, period_us - 1);
+    pwm_set_chan_level(slice, pwm_gpio_to_channel(TONE_PIN), period_us / 2);
+
+    return true;
 }
