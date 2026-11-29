@@ -31,6 +31,10 @@
 // период индикатора записи во время потока
 #define STREAM_BLINK_PERIOD_MS 250
 
+// наибольший таймаут сторожевого таймера RP2040 (RP2040-E1);
+// тот же предел знает platform
+#define WATCHDOG_MAX_MS 8388
+
 // захват уже запускали: для ответа error: no capture на cap_dump
 static bool capture_was_started;
 
@@ -642,6 +646,63 @@ static void cmd_generate_tone(const command_t *command)
     }
 }
 
+// ---- команды сторожевого таймера ----
+
+static void cmd_wdt_enable(const command_t *command)
+{
+    // таймаут в миллисекундах — обязательный аргумент
+    if (command->argc != 1)
+    {
+        printf("error: usage wdt_enable <timeout_ms>\n");
+        return;
+    }
+
+    uint32_t timeout_ms;
+
+    if (!parse_u32(command->argv[0], &timeout_ms))
+    {
+        printf("error: usage wdt_enable <timeout_ms>\n");
+        return;
+    }
+
+    // таймаут отклоняет сам platform
+    if (!platform_watchdog_enable(timeout_ms))
+    {
+        printf("error: timeout_ms must be 1..%u\n", (unsigned)WATCHDOG_MAX_MS);
+        return;
+    }
+
+    printf("wdt: enabled, timeout %u ms\n", (unsigned)timeout_ms);
+}
+
+static void cmd_hang(const command_t *command)
+{
+    printf("hang: superloop stopped\n");
+
+    // суперцикл больше не идёт, прерывания приходят как прежде;
+    // это то зависание, от которого защищает сторожевой таймер,
+    // только вызванное нарочно
+    while (1)
+    {
+    }
+}
+
+static void cmd_reset_reason(const command_t *command)
+{
+    (void)command;
+
+    uint32_t restarts;
+
+    if (platform_watchdog_caused_reset(&restarts))
+    {
+        printf("reset: watchdog, restarts %u\n", (unsigned)restarts);
+    }
+    else
+    {
+        printf("reset: other, restarts %u\n", (unsigned)restarts);
+    }
+}
+
 // ---- команды профилирования ----
 
 static void cmd_profiling(const command_t *command)
@@ -716,6 +777,9 @@ const api_command_t api_commands[] = {
     { "stream_start",      "start sample stream: stream_start [8|16]", cmd_stream_start },
     { "stream_stop",       "stop sample stream",             cmd_stream_stop },
     { "generate_tone",     "generate tone on GP20: generate_tone <Hz>", cmd_generate_tone },
+    { "wdt_enable",        "enable watchdog: wdt_enable <timeout_ms>", cmd_wdt_enable },
+    { "hang",              "stop the superloop on purpose",  cmd_hang },
+    { "reset_reason",      "last reset cause and watchdog restarts", cmd_reset_reason },
 };
 
 const uint32_t api_command_count = sizeof(api_commands) / sizeof(api_commands[0]);

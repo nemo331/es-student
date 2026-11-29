@@ -6,6 +6,7 @@
 #include "hardware/irq.h"
 #include "hardware/pwm.h"
 #include "hardware/clocks.h"
+#include "hardware/watchdog.h"
 
 // выводы прибора: их знает только этот файл
 #define PLATFORM_LED_PIN    PICO_DEFAULT_LED_PIN
@@ -85,6 +86,15 @@ static volatile uint32_t stream_overruns;
 static uint32_t stream_samples;
 static uint32_t stream_next;
 
+// ---- сторожевой таймер ----
+
+// наибольший таймаут сторожевого таймера RP2040 (RP2040-E1):
+// счётчик убывает на два за тик, SDK удваивает заданное значение
+#define WATCHDOG_MAX_MS 8388
+
+static bool watchdog_reset;
+static uint32_t watchdog_restarts;
+
 // обработчик будильника захвата: время и отсчёт, затем время своей работы
 static bool on_capture(repeating_timer_t *timer)
 {
@@ -158,6 +168,20 @@ static void on_stream_buffer(void)
 
 void platform_init(void)
 {
+    // причина прошлого сброса; счётчик сбросов подряд хранит scratch-регистр 0,
+    // его не стирает сброс по сторожевому таймеру; узнать причину нужно
+    // до того, как прошивка что-нибудь изменит
+    watchdog_reset = watchdog_enable_caused_reboot();
+    if (watchdog_reset)
+    {
+        watchdog_hw->scratch[0]++;
+    }
+    else
+    {
+        watchdog_hw->scratch[0] = 0;
+    }
+    watchdog_restarts = watchdog_hw->scratch[0];
+
     // инициализируем стандартный ввод-вывод
     stdio_init_all();
 
@@ -176,12 +200,12 @@ void platform_init(void)
     gpio_set_dir(CHARGE_PIN, GPIO_OUT);
     gpio_put(CHARGE_PIN, false);
 
-    // тон: GP20 отдан модулю ШИМ, делитель приводит счёт к 1 МГц,
-    // порог 0 — пока тон не нужен, на выводе держится ноль
+        // тон: GP20 отдан модулю ШИМ, делитель приводит счёт к 1 МГц,
+    // порог 0 — пока тон не нужен, на выводе держится ноль при любом TOP,
+    // поэтому TOP здесь не задают; его назначит platform_tone_set()
     gpio_set_function(TONE_PIN, GPIO_FUNC_PWM);
     uint slice = pwm_gpio_to_slice_num(TONE_PIN);
     pwm_set_clkdiv(slice, (float)clock_get_hz(clk_sys) / TONE_COUNT_HZ);
-    pwm_set_wrap(slice, TONE_COUNT_HZ - 1);
     pwm_set_chan_level(slice, pwm_gpio_to_channel(TONE_PIN), 0);
     pwm_set_enabled(slice, true);
 
@@ -557,4 +581,29 @@ bool platform_tone_set(uint32_t freq_hz)
     pwm_set_chan_level(slice, pwm_gpio_to_channel(TONE_PIN), period_us / 2);
 
     return true;
+}
+
+// ---- сторожевой таймер ----
+
+bool platform_watchdog_enable(uint32_t timeout_ms)
+{
+    if (timeout_ms == 0 || timeout_ms > WATCHDOG_MAX_MS)
+    {
+        return false;
+    }
+
+    // true — не считать, пока ядро остановлено отладчиком
+    watchdog_enable(timeout_ms, true);
+    return true;
+}
+
+void platform_watchdog_feed(void)
+{
+    watchdog_update();
+}
+
+bool platform_watchdog_caused_reset(uint32_t *restarts)
+{
+    *restarts = watchdog_restarts;
+    return watchdog_reset;
 }
