@@ -4,6 +4,7 @@
 #include "pi-task/pi-task.h"
 #include "telemetry-task/telemetry-task.h"
 #include "block-task/block-task.h"
+#include "stream-task/stream-task.h"
 #include "api/api.h"
 #include "profiling/profiling.h"
 #include "stdio-text-protocol/stdio-text-protocol.h"
@@ -19,11 +20,12 @@ typedef enum {
     STOPWATCH_PI,
     STOPWATCH_TELEMETRY,
     STOPWATCH_BLOCK,
+    STOPWATCH_STREAM,
 } stopwatch_t;
 
 int main()
 {
-    // платформа: стандартный ввод-вывод, выводы, АЦП и канал DMA
+    // платформа: стандартный ввод-вывод, выводы, АЦП и каналы DMA
     platform_init();
 
     // задача светодиода: период 1000 мс, состояние «мигает»
@@ -34,6 +36,9 @@ int main()
 
     // записи телеметрии печатает api
     telemetry_task_init(api_print_telemetry);
+
+    // кадры потока отправляет api
+    stream_task_init(api_send_frame);
 
     // протокол
     stdio_text_protocol_init();
@@ -46,9 +51,8 @@ int main()
     profiling_stopwatch_init(STOPWATCH_PI, "pi");
     profiling_stopwatch_init(STOPWATCH_TELEMETRY, "telemetry");
     profiling_stopwatch_init(STOPWATCH_BLOCK, "block");
+    profiling_stopwatch_init(STOPWATCH_STREAM, "stream");
 
-    // имя и версию прошивки выводит main.c; строку в терминале
-    // скорее всего не видно — порт ещё не открыт
     LOG_INF("%s %s\n", FIRMWARE_NAME, FIRMWARE_VERSION);
 
     // связь кнопки с действием задаёт main.c:
@@ -88,10 +92,15 @@ int main()
         telemetry_task_handle();
         profiling_stop(STOPWATCH_TELEMETRY);
 
-        // обработчик задачи блока: замечает готовый блок и отдаёт его
+        // обработчик задачи блока
         profiling_start(STOPWATCH_BLOCK);
         block_task_handle();
         profiling_stop(STOPWATCH_BLOCK);
+
+        // обработчик задачи потока: забирает готовые буферы и отдаёт кадрами
+        profiling_start(STOPWATCH_STREAM);
+        stream_task_handle();
+        profiling_stop(STOPWATCH_STREAM);
 
         profiling_stop(STOPWATCH_LOOP);
     }
