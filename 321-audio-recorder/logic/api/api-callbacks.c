@@ -16,6 +16,8 @@
 #include "button-task/button-task.h"
 #include "pi-task/pi-task.h"
 #include "firmware.h"
+#include "block-task/block-task.h"
+
 
 // период телеметрии по умолчанию
 #define TELEMETRY_DEFAULT_PERIOD_MS 100
@@ -496,6 +498,78 @@ static void cmd_profiling_reset(const command_t *command)
 #endif
 }
 
+// ---- команды захвата блока через DMA ----
+
+// наименьший, наибольший и средний код блока
+static void print_dma_cap(const uint16_t *samples, uint32_t count, uint32_t time_us)
+{
+    uint16_t min_code = 4095;
+    uint16_t max_code = 0;
+    uint32_t sum = 0;
+
+    for (uint32_t i = 0; i < count; i++)
+    {
+        uint16_t code = samples[i];
+
+        if (code < min_code)
+        {
+            min_code = code;
+        }
+
+        if (code > max_code)
+        {
+            max_code = code;
+        }
+
+        sum += code;
+    }
+
+    // расчёт времени захвата, в uint64_t, чтобы не переполнить
+    uint64_t expected_us = (uint64_t)count * 1000000 / PLATFORM_SAMPLE_RATE_HZ;
+
+    printf("dma_cap: %u samples in %lu us, expected %llu us, min %u max %u mean %.1f\n",
+           (unsigned)count,
+           (unsigned long)time_us,
+           (unsigned long long)expected_us,
+           (unsigned)min_code,
+           (unsigned)max_code,
+           (double)((float)sum / count));
+}
+
+static void cmd_dma_cap(const command_t *command)
+{
+    // аргумент не один или не число — ошибка записи
+    if (command->argc != 1)
+    {
+        printf("error: usage dma_cap <N>\n");
+        return;
+    }
+
+    uint32_t count;
+
+    if (!parse_u32(command->argv[0], &count))
+    {
+        printf("error: usage dma_cap <N>\n");
+        return;
+    }
+
+    if (count == 0 || count > PLATFORM_BLOCK_MAX)
+    {
+        printf("error: N must be 1..%u\n", (unsigned)PLATFORM_BLOCK_MAX);
+        return;
+    }
+
+    // идёт телеметрия или задача не приняла захват
+    if (telemetry_task_get_state() == TELEMETRY_STATE_RUN || !block_task_start(count, print_dma_cap))
+    {
+        printf("error: adc busy\n");
+        return;
+    }
+
+    // ответ придёт, когда блок будет готов
+}
+
+
 // ---- таблица команд ----
 
 static void cmd_help(const command_t *command)
@@ -527,6 +601,8 @@ const api_command_t api_commands[] = {
     { "timer_blink_stop",  "stop timer blink, number of toggles", cmd_timer_blink_stop },
     { "cap_start",         "capture ADC samples: cap_start <N> <period_us>", cmd_cap_start },
     { "cap_dump",          "print capture result and samples", cmd_cap_dump },
+    { "dma_cap",           "capture block by DMA: dma_cap <N>", cmd_dma_cap },
+
 };
 
 const uint32_t api_command_count = sizeof(api_commands) / sizeof(api_commands[0]);

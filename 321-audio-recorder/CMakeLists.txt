@@ -14,7 +14,7 @@ add_subdirectory(../libs ${CMAKE_BINARY_DIR}/libs)
 # выключатель профилирования: 0 — вызовов секундомеров в образе нет
 target_compile_definitions(profiling PUBLIC
     PROFILING_ENABLED=1
-    PROFILING_STOPWATCH_COUNT=6
+    PROFILING_STOPWATCH_COUNT=7
 )
 
 # железо прибора: единственное место проекта с SDK
@@ -30,6 +30,7 @@ target_include_directories(platform PUBLIC
 target_link_libraries(platform PRIVATE
     pico_stdlib
     hardware_adc
+    hardware_dma
 )
 
 # логика прибора: задачи и команды, без SDK
@@ -40,6 +41,7 @@ add_library(logic STATIC
     logic/button-task/button-task.c
     logic/pi-task/pi-task.c
     logic/telemetry-task/telemetry-task.c
+    logic/block-task/block-task.c
 )
 
 # путь к заголовкам — папка logic
