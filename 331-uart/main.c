@@ -9,6 +9,7 @@
 #include "button-task/button-task.h"
 #include "pi-task/pi-task.h"
 #include "edge-task/edge-task.h"
+#include "uart-task/uart-task.h"
 #include "api/api.h"
 #include "firmware.h"
 
@@ -20,6 +21,7 @@ typedef enum {
     STOPWATCH_BUTTON,
     STOPWATCH_PI,
     STOPWATCH_EDGE,
+    STOPWATCH_UART,
 } stopwatch_t;
 
 int main()
@@ -47,6 +49,7 @@ int main()
     profiling_stopwatch_init(STOPWATCH_BUTTON, "button");
     profiling_stopwatch_init(STOPWATCH_PI, "pi");
     profiling_stopwatch_init(STOPWATCH_EDGE, "edge");
+    profiling_stopwatch_init(STOPWATCH_UART, "uart");
 
     // имя и версию прошивки выводит main.c; строку в терминале
     // скорее всего не видно — порт ещё не открыт
@@ -87,6 +90,11 @@ int main()
         profiling_start(STOPWATCH_EDGE);
         edge_task_handle();
         profiling_stop(STOPWATCH_EDGE);
+
+        // обработчик обмена по UART
+        profiling_start(STOPWATCH_UART);
+        uart_task_handle();
+        profiling_stop(STOPWATCH_UART);
 
         profiling_stop(STOPWATCH_LOOP);
     }

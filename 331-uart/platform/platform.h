@@ -1,7 +1,9 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
+
 
 // инициализация периферии прибора
 void platform_init(void);
@@ -32,3 +34,36 @@ typedef enum {
 // единица или ноль на линии; в режиме открытого стока единица —
 // отпущенная линия, которую поднимает внутренняя подтяжка
 void platform_line_set(platform_line_mode_t mode, bool high);
+
+// ---- модули UART ----
+
+// модули UART: UART0 — GP0 (TX) и GP1 (RX), UART1 — GP8 (TX) и GP9 (RX)
+typedef enum {
+    PLATFORM_UART0,
+    PLATFORM_UART1,
+} platform_uart_t;
+
+// признаки ошибок приёма, биты регистра UARTRSR
+#define PLATFORM_UART_FE 0x1
+#define PLATFORM_UART_PE 0x2
+#define PLATFORM_UART_BE 0x4
+#define PLATFORM_UART_OE 0x8
+
+// true — петля LBE внутри UART0, выводы GP0 и GP1 модулю не отданы;
+// false — петли нет, выводы отданы UART0
+void platform_uart_loop_set(bool internal);
+
+// очередь приёма пуста, признаки ошибок сброшены
+void platform_uart_clear(platform_uart_t uart);
+
+// кладёт байт в очередь передачи; false — очередь полна
+bool platform_uart_put(platform_uart_t uart, uint8_t byte);
+
+// передатчик ещё работает: байты в очереди или в сдвиговом регистре
+bool platform_uart_busy(platform_uart_t uart);
+
+// всё принятое с прошлой очистки, не больше size байтов
+size_t platform_uart_read(platform_uart_t uart, uint8_t *data, size_t size);
+
+// признаки ошибок приёма с прошлой очистки, биты PLATFORM_UART_*
+uint32_t platform_uart_errors(platform_uart_t uart);

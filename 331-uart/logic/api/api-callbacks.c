@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
+#include <ctype.h>
 
 #include "api.h"
 #include "device/device.h"
@@ -12,7 +13,11 @@
 #include "button-task/button-task.h"
 #include "pi-task/pi-task.h"
 #include "edge-task/edge-task.h"
+#include "uart-task/uart-task.h"
 #include "firmware.h"
+
+// предел строки echo: очередь приёма UART держит 32 символа
+#define ECHO_MAX_LEN 32
 
 // тип обработчика: команда приходит целиком
 typedef void (*api_callback_t)(const command_t *command);
@@ -289,6 +294,103 @@ static void cmd_edge(const command_t *command)
     }
 }
 
+// ---- команды UART: петля и эхо ----
+
+// байты подряд, непечатные (isprint() == 0) — точкой
+static void print_bytes(const uint8_t *data, size_t size)
+{
+    for (size_t i = 0; i < size; i++)
+    {
+        uint8_t byte = data[i];
+        putchar(isprint(byte) ? byte : '.');
+    }
+}
+
+// err: none или err: и через пробел FE, PE, BE, OE по битам признаков
+static void print_errors(uint32_t errors)
+{
+    if (errors == 0)
+    {
+        printf("err: none");
+        return;
+    }
+
+    printf("err:");
+
+    if (errors & PLATFORM_UART_FE)
+    {
+        printf(" FE");
+    }
+
+    if (errors & PLATFORM_UART_PE)
+    {
+        printf(" PE");
+    }
+
+    if (errors & PLATFORM_UART_BE)
+    {
+        printf(" BE");
+    }
+
+    if (errors & PLATFORM_UART_OE)
+    {
+        printf(" OE");
+    }
+}
+
+// команду вызывает задача обмена, когда передача кончилась и линия помолчала
+static void print_echo(const uint8_t *data, size_t size, uint32_t errors)
+{
+    printf("rx: ");
+    print_bytes(data, size);
+    printf(" ");
+    print_errors(errors);
+    printf("\n");
+}
+
+// петля UART0: внутренняя через бит LBE или через выводы GP0 — GP1
+static void cmd_loop(const command_t *command)
+{
+    if (command->argc != 1 ||
+        (strcmp(command->argv[0], "internal") != 0 && strcmp(command->argv[0], "pins") != 0))
+    {
+        printf("error: usage loop internal|pins\n");
+        return;
+    }
+
+    bool internal = strcmp(command->argv[0], "internal") == 0;
+    platform_uart_loop_set(internal);
+
+    printf("loop: %s\n", command->argv[0]);
+}
+
+// строка через UART0 и обратно
+static void cmd_echo(const command_t *command)
+{
+    if (command->argc != 1)
+    {
+        printf("error: usage echo <text>\n");
+        return;
+    }
+
+    size_t size = strlen(command->argv[0]);
+
+    if (size > ECHO_MAX_LEN)
+    {
+        printf("error: text longer than %u\n", (unsigned)ECHO_MAX_LEN);
+        return;
+    }
+
+    if (!uart_task_start(PLATFORM_UART0, PLATFORM_UART0,
+                         (const uint8_t *)command->argv[0], size, print_echo))
+    {
+        printf("error: uart is busy\n");
+        return;
+    }
+
+    // ответ придёт, когда передача кончится и линия помолчит
+}
+
 // ---- таблица команд: её читает api.c ----
 
 const api_command_t api_commands[] = {
@@ -304,6 +406,8 @@ const api_command_t api_commands[] = {
     { "led_period",       "set blink period in ms; arg: period_ms > 0",         cmd_led_period },
     { "button",           "report button state and press count",                cmd_button },
     { "edge",             "rise and fall of the RC line: edge pp|od",           cmd_edge },
+    { "loop",             "UART0 loopback: loop internal|pins",                 cmd_loop },
+    { "echo",             "text through UART0 and back: echo <text>",           cmd_echo },
 };
 
 const uint32_t api_command_count = sizeof(api_commands) / sizeof(api_commands[0]);
