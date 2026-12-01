@@ -3,61 +3,61 @@
 устройство: 2e8a:000a
 серийный номер: 5303284740DF8F1C
 порт: COM7
-начало: 2026-12-01T19:57:26
+начало: 2026-12-01T20:31:29
    0.000 --> 
-   0.502 --> help
-   0.504 <-- help
-   0.504 <-- info             print device passport
-   0.507 <-- uptime           print milliseconds since reset
-   0.509 <-- pi_start         start pi computation; optional arg: terms
-   0.510 <-- pi               report pi computation result or state
-   0.512 <-- profiling        print all stopwatches: count, mean, max
-   0.513 <-- profiling_reset  reset all stopwatches
-   0.513 <-- led_enable       turn the led on
-   0.515 <-- led_disable      turn the led off
-   0.516 <-- led_blink        blink the led
-   0.518 <-- led_period       set blink period in ms; arg: period_ms > 0
-   0.521 <-- button           report button state and press count
-   0.522 <-- edge             rise and fall of the RC line: edge pp|od
-   0.523 <-- loop             UART0 loopback: loop internal|pins
-   0.524 <-- echo             text through UART0 and back: echo <text>
-   0.525 <-- link             text from UART0 to UART1 and back: link <text>
-   0.579 <-- baud_shift       shift UART1 baud rate: baud_shift <percent>
-   0.581 <-- text             32 characters from UART1 to UART0
-   0.583 <-- parity           parity of UART0 and UART1: parity <rx> <tx>
-   0.585 <-- block            64 bytes from UART1 to UART0: block irq|poll
-   1.508 --> info
-   1.569 <-- info
-   1.572 <-- name: es-uart
-   1.576 <-- version: 1.0.0
-   1.579 <-- project: 331-uart
-   1.582 <-- repo: https://github.com/nemo331/es-student
-   1.584 <-- board: pico_w
-   1.589 <-- serial: 5303284740DF8F1C
-   1.592 <-- chip: manufacturer 0x927, part 0x0002, revision 2
-   1.594 <-- pico-sdk: 2.3.0
-   2.519 --> loop pins
-   2.580 <-- loop pins
-   2.586 <-- loop: pins
-   3.081 --> parity none none
-   3.142 <-- parity none none
-   3.144 <-- parity: uart0 none, uart1 none
-   3.640 --> baud_shift 0
-   3.702 <-- baud_shift 0
-   3.704 <-- baud_shift: uart1 115207 baud
-   4.202 --> block irq
-   4.264 <-- block irq
-   4.266 <-- block irq: 64/64 mismatch err: none
-   4.763 --> block poll
-   4.823 <-- block poll
-   4.826 <-- block poll: 32/64 mismatch err: OE
-   5.320 --> block irq
-   5.381 <-- block irq
-   5.385 <-- block irq: 64/64 mismatch err: none
-   5.821 --> block poll
-   5.883 <-- block poll
-   5.886 <-- block poll: 32/64 mismatch err: OE
-   6.381 --> block xx
-   6.444 <-- block xx
-   6.446 <-- error: usage block irq|poll
+   0.562 --> help
+   0.563 <-- help
+   0.569 <-- info             print device passport
+   0.569 <-- uptime           print milliseconds since reset
+   0.569 <-- pi_start         start pi computation; optional arg: terms
+   0.569 <-- pi               report pi computation result or state
+   0.570 <-- profiling        print all stopwatches: count, mean, max
+   0.570 <-- profiling_reset  reset all stopwatches
+   0.570 <-- led_enable       turn the led on
+   0.570 <-- led_disable      turn the led off
+   0.571 <-- led_blink        blink the led
+   0.573 <-- led_period       set blink period in ms; arg: period_ms > 0
+   0.577 <-- button           report button state and press count
+   0.580 <-- edge             rise and fall of the RC line: edge pp|od
+   0.582 <-- loop             UART0 loopback: loop internal|pins
+   0.595 <-- echo             text through UART0 and back: echo <text>
+   0.598 <-- link             text from UART0 to UART1 and back: link <text>
+   0.653 <-- baud_shift       shift UART1 baud rate: baud_shift <percent>
+   0.655 <-- text             32 characters from UART1 to UART0
+   0.663 <-- parity           parity of UART0 and UART1: parity <rx> <tx>
+   0.664 <-- block            64 bytes from UART1 to UART0: block irq|poll
+   1.594 --> info
+   1.658 <-- info
+   1.660 <-- name: es-uart
+   1.666 <-- version: 1.0.0
+   1.671 <-- project: 331-uart
+   1.676 <-- repo: https://github.com/nemo331/es-student
+   1.678 <-- board: pico_w
+   1.680 <-- serial: 5303284740DF8F1C
+   1.682 <-- chip: manufacturer 0x927, part 0x0002, revision 2
+   1.684 <-- pico-sdk: 2.3.0
+   2.625 --> loop pins
+   2.687 <-- loop pins
+   2.688 <-- loop: pins
+   3.127 --> parity none none
+   3.189 <-- parity none none
+   3.192 <-- parity: uart0 none, uart1 none
+   3.689 --> baud_shift 0
+   3.753 <-- baud_shift 0
+   3.755 <-- baud_shift: uart1 115207 baud
+   4.193 --> block irq
+   4.256 <-- block irq
+   4.269 <-- block irq: 64/64 match err: none
+   4.712 --> block poll
+   4.774 <-- block poll
+   4.776 <-- block poll: 32/64 match err: OE
+   5.213 --> block irq
+   5.275 <-- block irq
+   5.277 <-- block irq: 64/64 match err: none
+   5.774 --> block poll
+   5.836 <-- block poll
+   5.838 <-- block poll: 32/64 match err: OE
+   6.278 --> block xx
+   6.339 <-- block xx
+   6.341 <-- error: usage block irq|poll
 итог: отправлено кадров 11, принято строк 45

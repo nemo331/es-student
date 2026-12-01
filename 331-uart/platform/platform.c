@@ -87,12 +87,11 @@ void platform_init(void)
     uart_init(uart1, UART_BAUD);
     gpio_set_function(UART1_TX_PIN, GPIO_FUNC_UART);
     gpio_set_function(UART1_RX_PIN, GPIO_FUNC_UART);
-    
+
     // обработчик назначают, но пока модуль не просит прерывания, он не вызывается:
     // просьба включается маской UARTIMSC функцией platform_uart_rx_irq_set()
     irq_set_exclusive_handler(UART0_IRQ, on_uart0_rx);
     irq_set_enabled(UART0_IRQ, true);
-
 }
 
 // ---- светодиод ----
@@ -148,7 +147,7 @@ void platform_line_set(platform_line_mode_t mode, bool high)
     gpio_set_dir(LINE_PIN, high ? GPIO_IN : GPIO_OUT);
 }
 
-// ---- UART ----
+// ---- UART: петля ----
 
 void platform_uart_loop_set(bool internal)
 {
@@ -156,6 +155,7 @@ void platform_uart_loop_set(bool internal)
     gpio_set_function(UART0_TX_PIN, function);
     gpio_set_function(UART0_RX_PIN, function);
 
+    // бит LBE у SDK отдельной функции нет, его ставят в регистре UARTCR
     if (internal)
     {
         hw_set_bits(&uart_get_hw(uart0)->cr, UART_UARTCR_LBE_BITS);
@@ -165,6 +165,8 @@ void platform_uart_loop_set(bool internal)
         hw_clear_bits(&uart_get_hw(uart0)->cr, UART_UARTCR_LBE_BITS);
     }
 }
+
+// ---- UART: обмен ----
 
 void platform_uart_clear(platform_uart_t uart)
 {
@@ -208,13 +210,28 @@ size_t platform_uart_read(platform_uart_t uart, uint8_t *data, size_t size)
     uart_inst_t *u = uart_of(uart);
     size_t n = 0;
 
-    // для UART0 сначала то, что забрал обработчик прерывания
+    // для UART0 сначала то, что забрал обработчик прерывания,
+    // в порядке поступления: от rx_buffer[0] к rx_buffer[rx_count - 1]
     if (uart == PLATFORM_UART0)
     {
-        while (n < size && rx_count > 0)
+        uint32_t i = 0;
+
+        while (n < size && i < rx_count)
         {
-            data[n++] = rx_buffer[--rx_count];
+            data[n++] = rx_buffer[i++];
         }
+
+         // остаток, если size не хватило, сдвигаем к началу буфера;
+        // новые байты, которые обработчик примет посреди чтения,
+        // останутся в буфере, а не потеряются
+        uint32_t remaining = rx_count - i;
+
+        for (uint32_t j = 0; j < remaining; j++)
+        {
+            rx_buffer[j] = rx_buffer[i + j];
+        }
+
+        rx_count = remaining;
     }
 
     // затем, как прежде, то, что осталось в очереди приёма
@@ -257,4 +274,3 @@ void platform_uart_rx_irq_set(bool on)
     // если принятых байтов меньше четырёх
     uart_set_irqs_enabled(uart0, on, false);
 }
-

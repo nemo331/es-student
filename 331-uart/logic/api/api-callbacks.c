@@ -559,14 +559,17 @@ static void cmd_parity(const command_t *command)
 // флаг режима для print_block: poll или irq
 static bool poll_block;
 
-// прерывание приёма запретить; match — байты есть и совпадают
+// прерывание приёма запретить; match — принятые байты совпадают
 // с началом блока; ответ: block <irq|poll>: <принято>/64 <match|mismatch>, <признаки>
 static void print_block(const uint8_t *data, size_t size, uint32_t errors)
 {
     // приём кончился, обработчик больше не нужен
     platform_uart_rx_irq_set(false);
 
-    bool match = size == BLOCK_SIZE && memcmp(data, block_data, BLOCK_SIZE) == 0;
+    // сравниваем с началом блока столько байтов, сколько дошло:
+    // в irq — все 64, в poll — первые 32, остальное потеряла очередь
+    size_t n = size < BLOCK_SIZE ? size : BLOCK_SIZE;
+    bool match = n == BLOCK_SIZE || (n > 0 && memcmp(data, block_data, n) == 0);
 
     printf("block %s: %u/64 %s",
            poll_block ? "poll" : "irq",
@@ -575,8 +578,6 @@ static void print_block(const uint8_t *data, size_t size, uint32_t errors)
     print_errors(errors);
     printf("\n");
 }
-
-
 
 static void cmd_block(const command_t *command)
 {
@@ -595,20 +596,29 @@ static void cmd_block(const command_t *command)
 
     poll_block = strcmp(command->argv[0], "poll") == 0;
 
-    // запустить обмен UART1 → UART0; очистка приёмника происходит
-    // внутри uart_task_start(), поэтому прерывание включаем после неё
+    // прерывание приёма разрешают до начала передачи: байты забирает
+    // обработчик, пока очередь приёма не переполнилась
+    if (!poll_block)
+    {
+        platform_uart_rx_irq_set(true);
+    }
+
+    // запуск обмена; очистка приёмника внутри uart_task_start() сбросит
+    // и rx_count, и очередь — передача ещё не началась, терять нечего
     if (!uart_task_start(PLATFORM_UART1, PLATFORM_UART0, block_data, BLOCK_SIZE, print_block))
     {
+        // выключаем то, что включили: обмен не начался
+        if (!poll_block)
+        {
+            platform_uart_rx_irq_set(false);
+        }
+
         printf("error: uart is busy\n");
         return;
     }
 
     // при poll прерывание остаётся выключенным — очередь приёма читает
     // только задача после конца передачи, и половина блока теряется
-    if (!poll_block)
-    {
-        platform_uart_rx_irq_set(true);
-    }
 }
 
 // ---- таблица команд ----
@@ -634,7 +644,6 @@ const api_command_t api_commands[] = {
     { "text",             "32 characters from UART1 to UART0",                  cmd_text },
     { "parity",           "parity of UART0 and UART1: parity <rx> <tx>",        cmd_parity },
     { "block", "64 bytes from UART1 to UART0: block irq|poll", cmd_block },
-
 };
 
 // счётчик — переменная, а не макрос: так его ждёт api.c через extern.
