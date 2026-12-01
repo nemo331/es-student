@@ -2,6 +2,7 @@
 #include "hardware/gpio.h"
 #include "hardware/adc.h"
 #include "hardware/uart.h"
+#include "hardware/irq.h"
 
 #include "platform.h"
 
@@ -30,9 +31,32 @@
 
 #define UART_BAUD 115200
 
+// принятое обработчиком прерывания: блок длиннее очереди приёма
+#define RX_BUFFER_SIZE 128
+
 static uart_inst_t *uart_of(platform_uart_t uart)
 {
     return uart == PLATFORM_UART0 ? uart0 : uart1;
+}
+
+// volatile: переменные меняет обработчик прерывания,
+// а читает код платформы — компилятор не вправе кешировать их значения
+static volatile uint8_t rx_buffer[RX_BUFFER_SIZE];
+static volatile uint32_t rx_count;
+
+// обработчик UART0_IRQ: забирает из очереди приёма всё, что там есть.
+// Цикл не ждёт — кончается, как только очередь опустела
+static void on_uart0_rx(void)
+{
+    while (uart_is_readable(uart0))
+    {
+        uint8_t byte = uart_get_hw(uart0)->dr & 0xff;
+
+        if (rx_count < RX_BUFFER_SIZE)
+        {
+            rx_buffer[rx_count++] = byte;
+        }
+    }
 }
 
 void platform_init(void)
@@ -63,6 +87,12 @@ void platform_init(void)
     uart_init(uart1, UART_BAUD);
     gpio_set_function(UART1_TX_PIN, GPIO_FUNC_UART);
     gpio_set_function(UART1_RX_PIN, GPIO_FUNC_UART);
+    
+    // обработчик назначают, но пока модуль не просит прерывания, он не вызывается:
+    // просьба включается маской UARTIMSC функцией platform_uart_rx_irq_set()
+    irq_set_exclusive_handler(UART0_IRQ, on_uart0_rx);
+    irq_set_enabled(UART0_IRQ, true);
+
 }
 
 // ---- светодиод ----
@@ -140,6 +170,11 @@ void platform_uart_clear(platform_uart_t uart)
 {
     uart_inst_t *u = uart_of(uart);
 
+    if (uart == PLATFORM_UART0)
+    {
+        rx_count = 0;
+    }
+
     while (uart_is_readable(u))
     {
         (void)uart_get_hw(u)->dr;
@@ -173,6 +208,16 @@ size_t platform_uart_read(platform_uart_t uart, uint8_t *data, size_t size)
     uart_inst_t *u = uart_of(uart);
     size_t n = 0;
 
+    // для UART0 сначала то, что забрал обработчик прерывания
+    if (uart == PLATFORM_UART0)
+    {
+        while (n < size && rx_count > 0)
+        {
+            data[n++] = rx_buffer[--rx_count];
+        }
+    }
+
+    // затем, как прежде, то, что осталось в очереди приёма
     while (uart_is_readable(u) && n < size)
     {
         data[n++] = uart_get_hw(u)->dr & 0xff;
@@ -204,3 +249,12 @@ void platform_uart_parity_set(platform_uart_t uart, platform_parity_t parity)
 
     uart_set_format(uart_of(uart), 8, 1, parities[parity]);
 }
+
+void platform_uart_rx_irq_set(bool on)
+{
+    // первое прерывание — по четырём байтам в очереди,
+    // второе — по паузе на линии в 32 бита: оно забирает хвост,
+    // если принятых байтов меньше четырёх
+    uart_set_irqs_enabled(uart0, on, false);
+}
+

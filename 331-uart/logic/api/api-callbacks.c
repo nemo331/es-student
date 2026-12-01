@@ -32,6 +32,11 @@ typedef struct
 // а задача читает её только после конца передачи
 #define ECHO_TEXT_MAX 32
 
+// блок команды block — 64 байта, вдвое длиннее очереди приёма
+#define BLOCK_SIZE 64
+
+static uint8_t block_data[BLOCK_SIZE];
+
 // ---- разбор числа ----
 
 // разбирает десятичное число целиком: без хвоста, без переполнения, без пустой строки
@@ -551,6 +556,61 @@ static void cmd_parity(const command_t *command)
     printf("parity: uart0 %s, uart1 %s\n", names[parity0], names[parity1]);
 }
 
+// флаг режима для print_block: poll или irq
+static bool poll_block;
+
+// прерывание приёма запретить; match — байты есть и совпадают
+// с началом блока; ответ: block <irq|poll>: <принято>/64 <match|mismatch>, <признаки>
+static void print_block(const uint8_t *data, size_t size, uint32_t errors)
+{
+    // приём кончился, обработчик больше не нужен
+    platform_uart_rx_irq_set(false);
+
+    bool match = size == BLOCK_SIZE && memcmp(data, block_data, BLOCK_SIZE) == 0;
+
+    printf("block %s: %u/64 %s",
+           poll_block ? "poll" : "irq",
+           (unsigned)size,
+           match ? "match" : "mismatch");
+    print_errors(errors);
+    printf("\n");
+}
+
+
+
+static void cmd_block(const command_t *command)
+{
+    if (command->argc != 1 ||
+        (strcmp(command->argv[0], "irq") != 0 && strcmp(command->argv[0], "poll") != 0))
+    {
+        printf("error: usage block irq|poll\n");
+        return;
+    }
+
+    // каждый байт равен своему номеру, от 0 до 63
+    for (size_t i = 0; i < BLOCK_SIZE; i++)
+    {
+        block_data[i] = (uint8_t)i;
+    }
+
+    poll_block = strcmp(command->argv[0], "poll") == 0;
+
+    // запустить обмен UART1 → UART0; очистка приёмника происходит
+    // внутри uart_task_start(), поэтому прерывание включаем после неё
+    if (!uart_task_start(PLATFORM_UART1, PLATFORM_UART0, block_data, BLOCK_SIZE, print_block))
+    {
+        printf("error: uart is busy\n");
+        return;
+    }
+
+    // при poll прерывание остаётся выключенным — очередь приёма читает
+    // только задача после конца передачи, и половина блока теряется
+    if (!poll_block)
+    {
+        platform_uart_rx_irq_set(true);
+    }
+}
+
 // ---- таблица команд ----
 
 // без static: api.c ссылается на неё через extern из api.h
@@ -573,6 +633,8 @@ const api_command_t api_commands[] = {
     { "baud_shift",       "shift UART1 baud rate: baud_shift <percent>",        cmd_baud_shift },
     { "text",             "32 characters from UART1 to UART0",                  cmd_text },
     { "parity",           "parity of UART0 and UART1: parity <rx> <tx>",        cmd_parity },
+    { "block", "64 bytes from UART1 to UART0: block irq|poll", cmd_block },
+
 };
 
 // счётчик — переменная, а не макрос: так его ждёт api.c через extern.
