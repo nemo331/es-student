@@ -571,7 +571,7 @@ static void print_block(const uint8_t *data, size_t size, uint32_t errors)
     size_t n = size < BLOCK_SIZE ? size : BLOCK_SIZE;
     bool match = n == BLOCK_SIZE || (n > 0 && memcmp(data, block_data, n) == 0);
 
-    printf("block %s: %u/64 %s",
+        printf("block %s: %u/64 %s,",
            poll_block ? "poll" : "irq",
            (unsigned)size,
            match ? "match" : "mismatch");
