@@ -5,8 +5,6 @@
 #include "hardware/irq.h"
 #include "hardware/dma.h"
 
-
-
 #include "platform.h"
 
 // светодиод и кнопка, как в шаблоне курса
@@ -67,9 +65,6 @@ static void on_uart0_rx(void)
 // тактовая частота модуля АЦП
 #define ADC_CLOCK_HZ 48000000
 
-// канал АЦП, к которому подключён GP26 — линия передатчика UART0
-#define ADC_CHANNEL 0
-
 // канал DMA, который копирует отсчёты из FIFO АЦП
 static int block_dma_channel;
 
@@ -86,7 +81,7 @@ static platform_block_done_t block_done_callback;
 // АЦП: свободный режим — преобразования идут одно за другим
 static void adc_free_running(void)
 {
-    // вход — канал 0, GP26
+    // вход — канал 0, GP26: линия передатчика UART0
     adc_select_input(ADC_CHANNEL);
 
     // каждое преобразование — в FIFO, по каждому — запрос DMA
@@ -160,7 +155,6 @@ bool platform_block_ready(void)
     return block_done;
 }
 
-
 void platform_init(void)
 {
     // светодиод: выход
@@ -189,20 +183,18 @@ void platform_init(void)
     uart_init(uart1, UART_BAUD);
     gpio_set_function(UART1_TX_PIN, GPIO_FUNC_UART);
     gpio_set_function(UART1_RX_PIN, GPIO_FUNC_UART);
-    
+
     // обработчик назначают, но пока модуль не просит прерывания, он не вызывается:
     // просьба включается маской UARTIMSC функцией platform_uart_rx_irq_set()
     irq_set_exclusive_handler(UART0_IRQ, on_uart0_rx);
     irq_set_enabled(UART0_IRQ, true);
 
-    
     // канал DMA для захвата: обработчик назначен, но канальная просьба
     // включается только при запуске захвата
     block_dma_channel = dma_claim_unused_channel(true);
 
     irq_set_exclusive_handler(DMA_IRQ_1, on_block_done);
     irq_set_enabled(DMA_IRQ_1, true);
-
 }
 
 // ---- светодиод ----
@@ -318,13 +310,28 @@ size_t platform_uart_read(platform_uart_t uart, uint8_t *data, size_t size)
     uart_inst_t *u = uart_of(uart);
     size_t n = 0;
 
-    // для UART0 сначала то, что забрал обработчик прерывания
+    // для UART0 сначала то, что забрал обработчик прерывания,
+    // в порядке поступления: от rx_buffer[0] к rx_buffer[rx_count - 1]
     if (uart == PLATFORM_UART0)
     {
-        while (n < size && rx_count > 0)
+        uint32_t i = 0;
+
+        while (n < size && i < rx_count)
         {
-            data[n++] = rx_buffer[--rx_count];
+            data[n++] = rx_buffer[i++];
         }
+
+        // остаток, если size не хватило, сдвигаем к началу буфера;
+        // новые байты, которые обработчик примет посреди чтения,
+        // останутся в буфере, а не потеряются
+        uint32_t remaining = rx_count - i;
+
+        for (uint32_t j = 0; j < remaining; j++)
+        {
+            rx_buffer[j] = rx_buffer[i + j];
+        }
+
+        rx_count = remaining;
     }
 
     // затем, как прежде, то, что осталось в очереди приёма
@@ -368,9 +375,9 @@ void platform_uart_rx_irq_set(bool on)
     uart_set_irqs_enabled(uart0, on, false);
 }
 
+// ---- захват блока АЦП: наружный доступ ----
+
 void platform_adc_one_shot(void)
 {
     adc_one_shot();
 }
-
-

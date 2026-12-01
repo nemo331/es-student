@@ -1,5 +1,7 @@
 #include "block-task/block-task.h"
 
+#include <string.h>
+
 // буфер, в который DMA пишет отсчёты; DMA пишет напрямую,
 // поэтому буфер живёт в задаче, а не на стеке
 static uint16_t block_buffer[PLATFORM_BLOCK_MAX];
@@ -14,6 +16,10 @@ bool block_task_start(block_task_callback_t on_done)
         return false;
     }
 
+    // Очищаем буфер перед новым захватом
+    memset(block_buffer, 0, sizeof(block_buffer));
+
+    // Пытаемся запустить захват через платформу
     if (!platform_block_start(block_buffer, PLATFORM_BLOCK_MAX, on_done))
     {
         return false;
@@ -31,6 +37,10 @@ void block_task_handle(void)
         return;
     }
 
-    busy = false;
+    // Вызываем callback с готовым блоком
     callback(block_buffer, PLATFORM_BLOCK_MAX);
+
+    // Сбрасываем состояние
+    busy = false;
+    callback = NULL;
 }

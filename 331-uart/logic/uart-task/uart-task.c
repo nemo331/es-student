@@ -23,6 +23,16 @@ static size_t tx_sent;
 static uint64_t quiet_start_us;
 static uart_task_callback_t callback;
 
+// дописать в очередь передачи, сколько в неё помещается:
+// общий шаг для старта обмена и цикла задачи
+static void send_step(void)
+{
+    while (tx_sent < tx_size && platform_uart_put(tx_uart, tx_data[tx_sent]))
+    {
+        tx_sent++;
+    }
+}
+
 bool uart_task_start(platform_uart_t tx, platform_uart_t rx, const uint8_t *data, size_t size,
                      uart_task_callback_t on_done)
 {
@@ -41,6 +51,12 @@ bool uart_task_start(platform_uart_t tx, platform_uart_t rx, const uint8_t *data
     tx_sent = 0;
     callback = on_done;
     state = UART_STATE_SEND;
+
+    // первый байт выходит сразу, не дожидаясь следующей итерации
+    // суперцикла: захват осциллографа уже идёт, и он не должен
+    // промахнуться мимо короткой передачи
+    send_step();
+
     return true;
 }
 
@@ -52,11 +68,7 @@ void uart_task_handle(void)
         break;
 
     case UART_STATE_SEND:
-        // дописать в очередь передачи столько, сколько в неё помещается
-        while (tx_sent < tx_size && platform_uart_put(tx_uart, tx_data[tx_sent]))
-        {
-            tx_sent++;
-        }
+        send_step();
 
         // ушёл стоп-бит последнего символа
         if (tx_sent == tx_size && !platform_uart_busy(tx_uart))
