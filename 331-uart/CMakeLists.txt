@@ -29,7 +29,9 @@ target_include_directories(platform PUBLIC
 target_link_libraries(platform PRIVATE
     pico_stdlib
     hardware_adc
-    pico_stdlib hardware_uart
+    pico_stdlib 
+    hardware_uart
+    hardware_dma
 )
 
 # логика прибора: задачи и команды, без SDK
@@ -41,6 +43,7 @@ add_library(logic STATIC
     logic/pi-task/pi-task.c
     logic/edge-task/edge-task.c
     logic/uart-task/uart-task.c
+    logic/block-task/block-task.c
 )
 
 # путь к заголовкам — папка logic
@@ -73,6 +76,7 @@ target_link_libraries(${PROJECT_NAME}
     profiling
     logging
     pico_stdlib
+   
 )
 
 

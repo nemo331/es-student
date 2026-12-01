@@ -49,6 +49,12 @@ typedef enum {
 #define PLATFORM_UART_BE 0x4
 #define PLATFORM_UART_OE 0x8
 
+// частота отсчётов АЦП в блоке: предел модуля, 96 тактов clk_adc на отсчёт
+#define PLATFORM_SAMPLE_RATE_HZ 500000
+
+// 8,2 мс линии: символ на 9600 бит/с длится 1 мс
+#define PLATFORM_BLOCK_MAX 4096
+
 // true — петля LBE внутри UART0, выводы GP0 и GP1 модулю не отданы;
 // false — петли нет, выводы отданы UART0
 void platform_uart_loop_set(bool internal);
@@ -82,4 +88,20 @@ void platform_uart_parity_set(platform_uart_t uart, platform_parity_t parity);
 
 // прерывание приёма UART0: принятые байты забирает обработчик
 void platform_uart_rx_irq_set(bool on);
+
+// ---- захват блока АЦП через DMA ----
+
+
+
+// готовый блок: отсчёты АЦП, по 16 бит
+typedef void (*platform_block_done_t)(const uint16_t *samples, size_t count);
+
+// начать захват: заполнить буфер отсчётами; false — захват уже идёт
+bool platform_block_start(uint16_t *samples, size_t count, platform_block_done_t on_done);
+
+// захват окончен, буфер можно читать
+bool platform_block_ready(void);
+
+// вернуть АЦП в одиночные преобразования после захвата блока
+void platform_adc_one_shot(void);
 

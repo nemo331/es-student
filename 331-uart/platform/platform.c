@@ -3,6 +3,9 @@
 #include "hardware/adc.h"
 #include "hardware/uart.h"
 #include "hardware/irq.h"
+#include "hardware/dma.h"
+
+
 
 #include "platform.h"
 
@@ -59,6 +62,105 @@ static void on_uart0_rx(void)
     }
 }
 
+// ---- захват блока АЦП через DMA ----
+
+// тактовая частота модуля АЦП
+#define ADC_CLOCK_HZ 48000000
+
+// канал АЦП, к которому подключён GP26 — линия передатчика UART0
+#define ADC_CHANNEL 0
+
+// канал DMA, который копирует отсчёты из FIFO АЦП
+static int block_dma_channel;
+
+// общие с обработчиком прерывания данные: qualifier volatile обязателен —
+// обработчик меняет флаг, а код задач его читает
+static volatile bool block_done;
+
+// флаг «захват идёт»: пока он поднят, новый захват не начать
+static bool block_running;
+
+// функция результата, которую вызовет block-task, когда блок готов
+static platform_block_done_t block_done_callback;
+
+// АЦП: свободный режим — преобразования идут одно за другим
+static void adc_free_running(void)
+{
+    // вход — канал 0, GP26
+    adc_select_input(ADC_CHANNEL);
+
+    // каждое преобразование — в FIFO, по каждому — запрос DMA
+    adc_fifo_setup(true, true, 1, false, false);
+
+    // делитель 0: следующее преобразование начинается сразу после прошлого,
+    // отсчётов выходит ровно 500 000 в секунду. Формула из п3.2.3 дала бы 95,
+    // но при нём запуск приходит, пока идёт прошлое преобразование, и
+    // модуль его пропускает: отсчётов было бы вдвое меньше (RP2040 Datasheet,
+    // раздел «4.9.2.2. Free-running Sampling»)
+    adc_set_clkdiv(0);
+
+    adc_run(true);
+}
+
+// АЦП: одиночные преобразования, как до захвата, — для platform_voltage_read()
+static void adc_one_shot(void)
+{
+    adc_run(false);
+    adc_fifo_drain();
+    adc_fifo_setup(false, false, 0, false, false);
+}
+
+// обработчик прерывания DMA: не печатает и не ждёт —
+// сбрасывает флаг канала и поднимает признак готовности
+static void on_block_done(void)
+{
+    dma_hw->ints1 = 1u << block_dma_channel;
+    block_running = false;
+    block_done = true;
+}
+
+bool platform_block_start(uint16_t *samples, size_t count, platform_block_done_t on_done)
+{
+    if (block_running || samples == NULL || on_done == NULL ||
+        count == 0 || count > PLATFORM_BLOCK_MAX)
+    {
+        return false;
+    }
+
+    block_done = false;
+    block_running = true;
+    block_done_callback = on_done;
+
+    // канал копирует по 16 бит из FIFO АЦП в буфер, адрес записи растёт
+    dma_channel_config config = dma_channel_get_default_config(block_dma_channel);
+    channel_config_set_transfer_data_size(&config, DMA_SIZE_16);
+    channel_config_set_read_increment(&config, false);
+    channel_config_set_write_increment(&config, true);
+    // темп канала задаёт АЦП: отсчёт — берём, отсчёт — берём
+    channel_config_set_dreq(&config, DREQ_ADC);
+
+    dma_channel_configure(block_dma_channel, &config,
+                          samples,            // куда писать
+                          &adc_hw->fifo,      // откуда читать
+                          count,              // сколько отсчётов
+                          false);
+
+    dma_channel_set_irq1_enabled(block_dma_channel, true);
+
+    // старые отсчёты в FIFO не нужны: после них начнётся честный захват
+    adc_fifo_drain();
+
+    dma_channel_start(block_dma_channel);
+    adc_free_running();
+    return true;
+}
+
+bool platform_block_ready(void)
+{
+    return block_done;
+}
+
+
 void platform_init(void)
 {
     // светодиод: выход
@@ -87,11 +189,20 @@ void platform_init(void)
     uart_init(uart1, UART_BAUD);
     gpio_set_function(UART1_TX_PIN, GPIO_FUNC_UART);
     gpio_set_function(UART1_RX_PIN, GPIO_FUNC_UART);
-
+    
     // обработчик назначают, но пока модуль не просит прерывания, он не вызывается:
     // просьба включается маской UARTIMSC функцией platform_uart_rx_irq_set()
     irq_set_exclusive_handler(UART0_IRQ, on_uart0_rx);
     irq_set_enabled(UART0_IRQ, true);
+
+    
+    // канал DMA для захвата: обработчик назначен, но канальная просьба
+    // включается только при запуске захвата
+    block_dma_channel = dma_claim_unused_channel(true);
+
+    irq_set_exclusive_handler(DMA_IRQ_1, on_block_done);
+    irq_set_enabled(DMA_IRQ_1, true);
+
 }
 
 // ---- светодиод ----
@@ -147,7 +258,7 @@ void platform_line_set(platform_line_mode_t mode, bool high)
     gpio_set_dir(LINE_PIN, high ? GPIO_IN : GPIO_OUT);
 }
 
-// ---- UART: петля ----
+// ---- UART ----
 
 void platform_uart_loop_set(bool internal)
 {
@@ -155,7 +266,6 @@ void platform_uart_loop_set(bool internal)
     gpio_set_function(UART0_TX_PIN, function);
     gpio_set_function(UART0_RX_PIN, function);
 
-    // бит LBE у SDK отдельной функции нет, его ставят в регистре UARTCR
     if (internal)
     {
         hw_set_bits(&uart_get_hw(uart0)->cr, UART_UARTCR_LBE_BITS);
@@ -165,8 +275,6 @@ void platform_uart_loop_set(bool internal)
         hw_clear_bits(&uart_get_hw(uart0)->cr, UART_UARTCR_LBE_BITS);
     }
 }
-
-// ---- UART: обмен ----
 
 void platform_uart_clear(platform_uart_t uart)
 {
@@ -210,28 +318,13 @@ size_t platform_uart_read(platform_uart_t uart, uint8_t *data, size_t size)
     uart_inst_t *u = uart_of(uart);
     size_t n = 0;
 
-    // для UART0 сначала то, что забрал обработчик прерывания,
-    // в порядке поступления: от rx_buffer[0] к rx_buffer[rx_count - 1]
+    // для UART0 сначала то, что забрал обработчик прерывания
     if (uart == PLATFORM_UART0)
     {
-        uint32_t i = 0;
-
-        while (n < size && i < rx_count)
+        while (n < size && rx_count > 0)
         {
-            data[n++] = rx_buffer[i++];
+            data[n++] = rx_buffer[--rx_count];
         }
-
-         // остаток, если size не хватило, сдвигаем к началу буфера;
-        // новые байты, которые обработчик примет посреди чтения,
-        // останутся в буфере, а не потеряются
-        uint32_t remaining = rx_count - i;
-
-        for (uint32_t j = 0; j < remaining; j++)
-        {
-            rx_buffer[j] = rx_buffer[i + j];
-        }
-
-        rx_count = remaining;
     }
 
     // затем, как прежде, то, что осталось в очереди приёма
@@ -274,3 +367,10 @@ void platform_uart_rx_irq_set(bool on)
     // если принятых байтов меньше четырёх
     uart_set_irqs_enabled(uart0, on, false);
 }
+
+void platform_adc_one_shot(void)
+{
+    adc_one_shot();
+}
+
+

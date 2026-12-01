@@ -14,6 +14,7 @@
 #include "pi-task/pi-task.h"
 #include "edge-task/edge-task.h"
 #include "uart-task/uart-task.h"
+#include "block-task/block-task.h"
 #include "firmware.h"
 
 // тип обработчика: команда приходит целиком.
@@ -35,7 +36,19 @@ typedef struct
 // блок команды block — 64 байта, вдвое длиннее очереди приёма
 #define BLOCK_SIZE 64
 
+// осциллограмма команды scope: блок АЦП на 8,2 мс и текст,
+// который помещается в него на самой медленной скорости
+#define SCOPE_SAMPLES PLATFORM_BLOCK_MAX
+#define SCOPE_BAUD_MIN 9600
+#define SCOPE_TEXT_MAX 4
+
 static uint8_t block_data[BLOCK_SIZE];
+
+static bool scope_busy;
+static uint32_t scope_baud;
+static uint8_t scope_rx[SCOPE_TEXT_MAX];
+static size_t scope_rx_size;
+static uint32_t scope_rx_errors;
 
 // ---- разбор числа ----
 
@@ -559,25 +572,24 @@ static void cmd_parity(const command_t *command)
 // флаг режима для print_block: poll или irq
 static bool poll_block;
 
-// прерывание приёма запретить; match — принятые байты совпадают
+// прерывание приёма запретить; match — байты есть и совпадают
 // с началом блока; ответ: block <irq|poll>: <принято>/64 <match|mismatch>, <признаки>
 static void print_block(const uint8_t *data, size_t size, uint32_t errors)
 {
     // приём кончился, обработчик больше не нужен
     platform_uart_rx_irq_set(false);
 
-    // сравниваем с началом блока столько байтов, сколько дошло:
-    // в irq — все 64, в poll — первые 32, остальное потеряла очередь
-    size_t n = size < BLOCK_SIZE ? size : BLOCK_SIZE;
-    bool match = n == BLOCK_SIZE || (n > 0 && memcmp(data, block_data, n) == 0);
+    bool match = size == BLOCK_SIZE && memcmp(data, block_data, BLOCK_SIZE) == 0;
 
-        printf("block %s: %u/64 %s,",
+    printf("block %s: %u/64 %s",
            poll_block ? "poll" : "irq",
            (unsigned)size,
            match ? "match" : "mismatch");
     print_errors(errors);
     printf("\n");
 }
+
+
 
 static void cmd_block(const command_t *command)
 {
@@ -596,31 +608,114 @@ static void cmd_block(const command_t *command)
 
     poll_block = strcmp(command->argv[0], "poll") == 0;
 
-    // прерывание приёма разрешают до начала передачи: байты забирает
-    // обработчик, пока очередь приёма не переполнилась
-    if (!poll_block)
-    {
-        platform_uart_rx_irq_set(true);
-    }
-
-    // запуск обмена; очистка приёмника внутри uart_task_start() сбросит
-    // и rx_count, и очередь — передача ещё не началась, терять нечего
+    // запустить обмен UART1 → UART0; очистка приёмника происходит
+    // внутри uart_task_start(), поэтому прерывание включаем после неё
     if (!uart_task_start(PLATFORM_UART1, PLATFORM_UART0, block_data, BLOCK_SIZE, print_block))
     {
-        // выключаем то, что включили: обмен не начался
-        if (!poll_block)
-        {
-            platform_uart_rx_irq_set(false);
-        }
-
         printf("error: uart is busy\n");
         return;
     }
 
     // при poll прерывание остаётся выключенным — очередь приёма читает
     // только задача после конца передачи, и половина блока теряется
+    if (!poll_block)
+    {
+        platform_uart_rx_irq_set(true);
+    }
 }
 
+// запомнить принятое UART1 и признаки ошибок. Печатать здесь нельзя:
+// передача кончается раньше захвата, ответ печатает функция блока
+static void print_scope_rx(const uint8_t *data, size_t size, uint32_t errors)
+{
+    if (size > SCOPE_TEXT_MAX)
+    {
+        size = SCOPE_TEXT_MAX;
+    }
+
+    memcpy(scope_rx, data, size);
+    scope_rx_size = size;
+    scope_rx_errors = errors;
+}
+
+// печатается, когда захват кончился: передача давно в буфере задачи обмена
+static void print_scope(const uint16_t *samples, size_t count)
+{
+    scope_busy = false;
+
+    platform_adc_one_shot();
+    platform_uart_baud_set(PLATFORM_UART0, 115200);
+    platform_uart_baud_set(PLATFORM_UART1, 115200);
+
+    printf("scope: %u samples, %u Hz, %u baud, uart1 ",
+           (unsigned)count, PLATFORM_SAMPLE_RATE_HZ, (unsigned)scope_baud);
+    print_bytes(scope_rx, scope_rx_size);
+    print_errors(scope_rx_errors);
+    printf("\n");
+
+    for (size_t i = 0; i < count; i++)
+    {
+        printf("%u", samples[i]);
+
+        if ((i + 1) % 16 == 0 || i + 1 == count)
+        {
+            printf("\n");
+        }
+        else
+        {
+            printf(" ");
+        }
+    }
+
+    printf("scope: end\n");
+}
+
+
+static void cmd_scope(const command_t *command)
+{
+    uint32_t baud;
+
+    if (command->argc != 2 || !parse_u32(command->argv[0], &baud) ||
+        baud < SCOPE_BAUD_MIN || baud > 115200)
+    {
+        printf("error: usage scope <baud> <text>\n");
+        return;
+    }
+
+    size_t text_size = strlen(command->argv[1]);
+
+    if (text_size == 0 || text_size > SCOPE_TEXT_MAX)
+    {
+        printf("error: usage scope <baud> <text>\n");
+        return;
+    }
+
+    // сначала захват: на графике нужен уровень покоя до старт-бита
+    if (!block_task_start(print_scope))
+    {
+        printf("error: adc busy\n");
+        return;
+    }
+
+    scope_busy = true;
+    scope_baud = baud;
+
+    // скорость обоим модулям: линия меняется, пока оба молчат
+    platform_uart_baud_set(PLATFORM_UART0, baud);
+    platform_uart_baud_set(PLATFORM_UART1, baud);
+
+    // передача должна кончиться раньше захвата — на 9600 четыре символа
+    // и пауза задачи обмена умещаются в 8,2 мс блока
+    if (!uart_task_start(PLATFORM_UART0, PLATFORM_UART1,
+                         (const uint8_t *)command->argv[1], text_size, print_scope_rx))
+    {
+        // обмен не принят: скорости возвращаем сразу,
+        // захват дойдёт до конца и напечатает покой
+        platform_uart_baud_set(PLATFORM_UART0, 115200);
+        platform_uart_baud_set(PLATFORM_UART1, 115200);
+        printf("error: uart is busy\n");
+    }
+}
 // ---- таблица команд ----
 
 // без static: api.c ссылается на неё через extern из api.h
@@ -643,7 +738,9 @@ const api_command_t api_commands[] = {
     { "baud_shift",       "shift UART1 baud rate: baud_shift <percent>",        cmd_baud_shift },
     { "text",             "32 characters from UART1 to UART0",                  cmd_text },
     { "parity",           "parity of UART0 and UART1: parity <rx> <tx>",        cmd_parity },
-    { "block", "64 bytes from UART1 to UART0: block irq|poll", cmd_block },
+    { "block",            "64 bytes from UART1 to UART0: block irq|poll",       cmd_block },
+    { "scope",             "UART0 line on ADC: scope <baud> <text>",            cmd_scope },
+
 };
 
 // счётчик — переменная, а не макрос: так его ждёт api.c через extern.

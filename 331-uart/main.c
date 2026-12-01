@@ -1,16 +1,15 @@
 #include "pico/stdlib.h"
 #include "platform/platform.h"
-
 #include "logging/log.h"
 #include "profiling/profiling.h"
 #include "stdio-text-protocol/stdio-text-protocol.h"
-
 #include "led-task/led-task.h"
 #include "button-task/button-task.h"
 #include "pi-task/pi-task.h"
 #include "edge-task/edge-task.h"
 #include "uart-task/uart-task.h"
 #include "api/api.h"
+#include "block-task/block-task.h"
 #include "firmware.h"
 
 // номера секундомеров выбирает main.c; имена — из приложения Б
@@ -94,6 +93,8 @@ int main()
         // обработчик обмена по UART
         profiling_start(STOPWATCH_UART);
         uart_task_handle();
+        block_task_handle();
+
         profiling_stop(STOPWATCH_UART);
 
         profiling_stop(STOPWATCH_LOOP);
