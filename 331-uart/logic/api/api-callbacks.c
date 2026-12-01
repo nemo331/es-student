@@ -1,10 +1,10 @@
+#include <ctype.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <errno.h>
-#include <ctype.h>
 
-#include "api.h"
+#include "api/api.h"
 #include "device/device.h"
 #include "profiling/profiling.h"
 #include "systime/systime.h"
@@ -16,10 +16,8 @@
 #include "uart-task/uart-task.h"
 #include "firmware.h"
 
-// предел строки echo: очередь приёма UART держит 32 символа
-#define ECHO_MAX_LEN 32
-
-// тип обработчика: команда приходит целиком
+// тип обработчика: команда приходит целиком.
+// Если этот тип уже объявлен в api.h, этот блок уберите, чтобы не было переопределения
 typedef void (*api_callback_t)(const command_t *command);
 
 // строка таблицы: имя, справка и обработчик
@@ -29,6 +27,10 @@ typedef struct
     const char *help;
     api_callback_t callback;
 } api_command_t;
+
+// предел строки echo: очередь приёма держит 32 символа,
+// а задача читает её только после конца передачи
+#define ECHO_TEXT_MAX 32
 
 // ---- разбор числа ----
 
@@ -54,7 +56,68 @@ static bool parse_u32(const char *text, uint32_t *value)
     return true;
 }
 
-// ---- обработчики ----
+// ---- обмен UART: печать принятого ----
+
+// байты подряд, непечатные (isprint() == 0) — точкой
+static void print_bytes(const uint8_t *data, size_t size)
+{
+    for (size_t i = 0; i < size; i++)
+    {
+        uint8_t byte = data[i];
+
+        if (isprint(byte))
+        {
+            putchar(byte);
+        }
+        else
+        {
+            putchar('.');
+        }
+    }
+}
+
+// err: none или err: и через пробел FE, PE, BE, OE по битам признаков
+static void print_errors(uint32_t errors)
+{
+    if (errors == 0)
+    {
+        printf(" err: none");
+        return;
+    }
+
+    printf(" err:");
+
+    if (errors & PLATFORM_UART_FE)
+    {
+        printf(" FE");
+    }
+
+    if (errors & PLATFORM_UART_PE)
+    {
+        printf(" PE");
+    }
+
+    if (errors & PLATFORM_UART_BE)
+    {
+        printf(" BE");
+    }
+
+    if (errors & PLATFORM_UART_OE)
+    {
+        printf(" OE");
+    }
+}
+
+// rx: <принятое> <признаки>, например rx: ping err: none
+static void print_echo(const uint8_t *data, size_t size, uint32_t errors)
+{
+    printf("rx: ");
+    print_bytes(data, size);
+    print_errors(errors);
+    printf("\n");
+}
+
+// ---- паспорт и время ----
 
 // паспорт печатает обработчик, модуль только отдаёт данные
 static void cmd_info(const command_t *command)
@@ -78,6 +141,42 @@ static void cmd_uptime(const command_t *command)
     // монотонное время с момента сброса, в миллисекундах
     printf("uptime: %llu ms\n", (unsigned long long)systime_ms());
 }
+
+// ---- профилирование ----
+
+// все секундомеры разом
+static void cmd_profiling(const command_t *command)
+{
+#if PROFILING_ENABLED
+    for (size_t i = 0; i < PROFILING_STOPWATCH_COUNT; i++)
+    {
+        profiling_result_t result;
+
+        if (profiling_get(i, &result))
+        {
+            printf("%-9s count %-9u mean %.2f us  max %u us\n",
+                   result.name,
+                   (unsigned)result.count,
+                   result.mean_us,
+                   (unsigned)result.max_us);
+        }
+    }
+#else
+    printf("profiling is disabled in this build\n");
+#endif
+}
+
+static void cmd_profiling_reset(const command_t *command)
+{
+#if PROFILING_ENABLED
+    profiling_reset();
+    printf("profiling reset\n");
+#else
+    printf("profiling is disabled in this build\n");
+#endif
+}
+
+// ---- расчёт π ----
 
 static void cmd_pi_start(const command_t *command)
 {
@@ -128,50 +227,17 @@ static void cmd_pi(const command_t *command)
     case PI_TASK_DONE:
     {
         double value = 0.0;
-        uint64_t elapsed_us = 0;
+        uint64_t spent_us = 0;
 
-        if (pi_task_get_result(&value, &elapsed_us))
+        if (pi_task_get_result(&value, &spent_us))
         {
             printf("pi: %.9f in %llu ms\n",
-                   value,
-                   (unsigned long long)(elapsed_us / 1000));
+                   value, (unsigned long long)(spent_us / 1000));
         }
 
         break;
     }
     }
-}
-
-// все секундомеры разом
-static void cmd_profiling(const command_t *command)
-{
-#if PROFILING_ENABLED
-    for (uint32_t i = 0; i < PROFILING_STOPWATCH_COUNT; i++)
-    {
-        profiling_result_t result;
-
-        if (profiling_get(i, &result))
-        {
-            printf("%-9s count %-9u mean %.2f us  max %u us\n",
-                   result.name,
-                   (unsigned)result.count,
-                   result.mean_us,
-                   (unsigned)result.max_us);
-        }
-    }
-#else
-    printf("profiling is disabled in this build\n");
-#endif
-}
-
-static void cmd_profiling_reset(const command_t *command)
-{
-#if PROFILING_ENABLED
-    profiling_reset();
-    printf("profiling reset\n");
-#else
-    printf("profiling is disabled in this build\n");
-#endif
 }
 
 // ---- команды светодиода ----
@@ -268,7 +334,6 @@ static void print_edge(platform_line_mode_t mode, bool ok, uint32_t rise_us, uin
            name, rise_us / 1000.0f, fall_us / 1000.0f);
 }
 
-// аргумент pp или od выбирает режим
 static void cmd_edge(const command_t *command)
 {
     platform_line_mode_t mode;
@@ -290,109 +355,205 @@ static void cmd_edge(const command_t *command)
     if (!edge_task_start(mode, print_edge))
     {
         printf("error: edge is busy\n");
-        return;
     }
 }
 
-// ---- команды UART: петля и эхо ----
+// ---- команды UART ----
 
-// байты подряд, непечатные (isprint() == 0) — точкой
-static void print_bytes(const uint8_t *data, size_t size)
-{
-    for (size_t i = 0; i < size; i++)
-    {
-        uint8_t byte = data[i];
-        putchar(isprint(byte) ? byte : '.');
-    }
-}
-
-// err: none или err: и через пробел FE, PE, BE, OE по битам признаков
-static void print_errors(uint32_t errors)
-{
-    if (errors == 0)
-    {
-        printf("err: none");
-        return;
-    }
-
-    printf("err:");
-
-    if (errors & PLATFORM_UART_FE)
-    {
-        printf(" FE");
-    }
-
-    if (errors & PLATFORM_UART_PE)
-    {
-        printf(" PE");
-    }
-
-    if (errors & PLATFORM_UART_BE)
-    {
-        printf(" BE");
-    }
-
-    if (errors & PLATFORM_UART_OE)
-    {
-        printf(" OE");
-    }
-}
-
-// команду вызывает задача обмена, когда передача кончилась и линия помолчала
-static void print_echo(const uint8_t *data, size_t size, uint32_t errors)
-{
-    printf("rx: ");
-    print_bytes(data, size);
-    printf(" ");
-    print_errors(errors);
-    printf("\n");
-}
-
-// петля UART0: внутренняя через бит LBE или через выводы GP0 — GP1
+// аргумент internal или pins
 static void cmd_loop(const command_t *command)
 {
-    if (command->argc != 1 ||
-        (strcmp(command->argv[0], "internal") != 0 && strcmp(command->argv[0], "pins") != 0))
+    if (command->argc == 1 && strcmp(command->argv[0], "internal") == 0)
     {
-        printf("error: usage loop internal|pins\n");
+        platform_uart_loop_set(true);
+        printf("loop: internal\n");
         return;
     }
 
-    bool internal = strcmp(command->argv[0], "internal") == 0;
-    platform_uart_loop_set(internal);
+    if (command->argc == 1 && strcmp(command->argv[0], "pins") == 0)
+    {
+        platform_uart_loop_set(false);
+        printf("loop: pins\n");
+        return;
+    }
 
-    printf("loop: %s\n", command->argv[0]);
+    printf("error: usage loop internal|pins\n");
 }
 
-// строка через UART0 и обратно
-static void cmd_echo(const command_t *command)
+// общая проверка строки-аргумента для echo и link
+static bool text_check(const command_t *command)
 {
     if (command->argc != 1)
     {
         printf("error: usage echo <text>\n");
-        return;
+        return false;
     }
 
-    size_t size = strlen(command->argv[0]);
-
-    if (size > ECHO_MAX_LEN)
+    if (strlen(command->argv[0]) > ECHO_TEXT_MAX)
     {
-        printf("error: text longer than %u\n", (unsigned)ECHO_MAX_LEN);
-        return;
+        printf("error: text longer than 32\n");
+        return false;
     }
 
-    if (!uart_task_start(PLATFORM_UART0, PLATFORM_UART0,
-                         (const uint8_t *)command->argv[0], size, print_echo))
-    {
-        printf("error: uart is busy\n");
-        return;
-    }
-
-    // ответ придёт, когда передача кончится и линия помолчит
+    return true;
 }
 
-// ---- таблица команд: её читает api.c ----
+static void cmd_echo(const command_t *command)
+{
+    if (!text_check(command))
+    {
+        return;
+    }
 
+    const char *text = command->argv[0];
+
+    if (!uart_task_start(PLATFORM_UART0, PLATFORM_UART0,
+                         (const uint8_t *)text, strlen(text), print_echo))
+    {
+        printf("error: uart is busy\n");
+    }
+}
+
+// строка команды text: ровно 32 символа, столько же мест в очереди приёма
+static const char text_line[] = "0123456789ABCDEFGHIJKLMNOPQRSTUV";
+
+// 1->0: <принятое> <признаки>
+static void print_link_back(const uint8_t *data, size_t size, uint32_t errors)
+{
+    printf("1->0: ");
+    print_bytes(data, size);
+    print_errors(errors);
+    printf("\n");
+}
+
+// 0->1: <принятое> <признаки>, затем обмен обратно.
+// Задача уже в состоянии IDLE, когда вызывает функцию,
+// поэтому второй обмен она принимает сразу
+static void print_link_forth(const uint8_t *data, size_t size, uint32_t errors)
+{
+    printf("0->1: ");
+    print_bytes(data, size);
+    print_errors(errors);
+    printf("\n");
+
+    uart_task_start(PLATFORM_UART1, PLATFORM_UART0, data, size, print_link_back);
+}
+
+static void cmd_link(const command_t *command)
+{
+    if (!text_check(command))
+    {
+        return;
+    }
+
+    const char *text = command->argv[0];
+
+    if (!uart_task_start(PLATFORM_UART0, PLATFORM_UART1,
+                         (const uint8_t *)text, strlen(text), print_link_forth))
+    {
+        printf("error: uart is busy\n");
+    }
+}
+
+// целое число со знаком из аргумента: strtol(), а не parse_u32()
+static void cmd_baud_shift(const command_t *command)
+{
+    if (command->argc != 1)
+    {
+        printf("error: usage baud_shift <percent>\n");
+        return;
+    }
+
+    errno = 0;
+    char *end = NULL;
+    long percent = strtol(command->argv[0], &end, 10);
+
+    if (end == command->argv[0] || *end != '\0' || errno == ERANGE)
+    {
+        printf("error: usage baud_shift <percent>\n");
+        return;
+    }
+
+    if (percent < -50 || percent > 50)
+    {
+        printf("error: percent must be -50..50\n");
+        return;
+    }
+
+    // скорость UART1 = 115200 * (100 + процент) / 100; UART0 остаётся на месте
+    uint32_t baud = 115200u * (100u + (uint32_t)percent) / 100u;
+    uint32_t actual = platform_uart_baud_set(PLATFORM_UART1, baud);
+
+    printf("baud_shift: uart1 %u baud\n", (unsigned)actual);
+}
+
+// text: <число байтов> chars <принятое> <признаки>
+static void print_text(const uint8_t *data, size_t size, uint32_t errors)
+{
+    printf("text: %u chars ", (unsigned)size);
+    print_bytes(data, size);
+    print_errors(errors);
+    printf("\n");
+}
+
+// обмен UART1 → UART0
+static void cmd_text(const command_t *command)
+{
+    if (!uart_task_start(PLATFORM_UART1, PLATFORM_UART0,
+                         (const uint8_t *)text_line, sizeof(text_line) - 1, print_text))
+    {
+        printf("error: uart is busy\n");
+    }
+}
+
+// выбор значения по слову
+static bool parity_from_word(const char *word, platform_parity_t *parity)
+{
+    if (strcmp(word, "none") == 0)
+    {
+        *parity = PLATFORM_PARITY_NONE;
+        return true;
+    }
+
+    if (strcmp(word, "even") == 0)
+    {
+        *parity = PLATFORM_PARITY_EVEN;
+        return true;
+    }
+
+    if (strcmp(word, "odd") == 0)
+    {
+        *parity = PLATFORM_PARITY_ODD;
+        return true;
+    }
+
+    return false;
+}
+
+static void cmd_parity(const command_t *command)
+{
+    platform_parity_t parity0;
+    platform_parity_t parity1;
+    static const char *names[] = { "none", "even", "odd" };
+
+    // первый аргумент — UART0, приёмник text; второй — UART1, передатчик text
+    if (command->argc != 2 ||
+        !parity_from_word(command->argv[0], &parity0) ||
+        !parity_from_word(command->argv[1], &parity1))
+    {
+        printf("error: usage parity none|even|odd none|even|odd\n");
+        return;
+    }
+
+    platform_uart_parity_set(PLATFORM_UART0, parity0);
+    platform_uart_parity_set(PLATFORM_UART1, parity1);
+
+    printf("parity: uart0 %s, uart1 %s\n", names[parity0], names[parity1]);
+}
+
+// ---- таблица команд ----
+
+// без static: api.c ссылается на неё через extern из api.h
 const api_command_t api_commands[] = {
     { "info",             "print device passport",                              cmd_info },
     { "uptime",           "print milliseconds since reset",                     cmd_uptime },
@@ -408,6 +569,12 @@ const api_command_t api_commands[] = {
     { "edge",             "rise and fall of the RC line: edge pp|od",           cmd_edge },
     { "loop",             "UART0 loopback: loop internal|pins",                 cmd_loop },
     { "echo",             "text through UART0 and back: echo <text>",           cmd_echo },
+    { "link",             "text from UART0 to UART1 and back: link <text>",     cmd_link },
+    { "baud_shift",       "shift UART1 baud rate: baud_shift <percent>",        cmd_baud_shift },
+    { "text",             "32 characters from UART1 to UART0",                  cmd_text },
+    { "parity",           "parity of UART0 and UART1: parity <rx> <tx>",        cmd_parity },
 };
 
-const uint32_t api_command_count = sizeof(api_commands) / sizeof(api_commands[0]);
+// счётчик — переменная, а не макрос: так его ждёт api.c через extern.
+// В файле ниже ничего больше нет: разбор команды живёт в api.c
+const size_t api_command_count = sizeof(api_commands) / sizeof(api_commands[0]);

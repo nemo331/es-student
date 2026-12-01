@@ -9,8 +9,7 @@
 #define LED_PIN 25
 #define BUTTON_PIN 15
 
-// вход АЦП: вывод GP26, канал 0 (RP2040 Datasheet, раздел 4.9:
-// входы АЦП 0–3 стоят на GPIO26–GPIO29)
+// вход АЦП: вывод GP26, канал 0
 #define ADC_PIN 26
 #define ADC_CHANNEL 0
 
@@ -21,15 +20,16 @@
 // вывод, который через резистор 1 кОм ведёт линию RC-цепи
 #define LINE_PIN 22
 
-// ---- модули UART ----
-
 // выводы модуля UART0
 #define UART0_TX_PIN 0
 #define UART0_RX_PIN 1
 
+// выводы модуля UART1
+#define UART1_TX_PIN 8
+#define UART1_RX_PIN 9
+
 #define UART_BAUD 115200
 
-// имя модуля в указатель SDK; номер модуля знает только platform
 static uart_inst_t *uart_of(platform_uart_t uart)
 {
     return uart == PLATFORM_UART0 ? uart0 : uart1;
@@ -58,6 +58,11 @@ void platform_init(void)
     // делитель, формат 8N1, очереди, включение модуля
     uart_init(uart0, UART_BAUD);
     platform_uart_loop_set(false);
+
+    // UART1: выводы отдаём модулю сразу — петли у него нет
+    uart_init(uart1, UART_BAUD);
+    gpio_set_function(UART1_TX_PIN, GPIO_FUNC_UART);
+    gpio_set_function(UART1_RX_PIN, GPIO_FUNC_UART);
 }
 
 // ---- светодиод ----
@@ -113,18 +118,14 @@ void platform_line_set(platform_line_mode_t mode, bool high)
     gpio_set_dir(LINE_PIN, high ? GPIO_IN : GPIO_OUT);
 }
 
-// ---- UART: петля ----
+// ---- UART ----
 
-// true — петля LBE внутри UART0, выводы модулю не отданы;
-// false — петли нет, выводы отданы UART0
 void platform_uart_loop_set(bool internal)
 {
-    // пока петля включена, выводы модулю не нужны: пустая функция
     uint function = internal ? GPIO_FUNC_NULL : GPIO_FUNC_UART;
     gpio_set_function(UART0_TX_PIN, function);
     gpio_set_function(UART0_RX_PIN, function);
 
-    // бит LBE у SDK отдельной функции нет, его ставят в регистре UARTCR
     if (internal)
     {
         hw_set_bits(&uart_get_hw(uart0)->cr, UART_UARTCR_LBE_BITS);
@@ -135,9 +136,6 @@ void platform_uart_loop_set(bool internal)
     }
 }
 
-// ---- UART: обмен ----
-
-// очередь приёма пуста, признаки ошибок сброшены
 void platform_uart_clear(platform_uart_t uart)
 {
     uart_inst_t *u = uart_of(uart);
@@ -151,7 +149,6 @@ void platform_uart_clear(platform_uart_t uart)
     uart_get_hw(u)->rsr = 0;
 }
 
-// кладёт байт в очередь передачи; false — очередь полна
 bool platform_uart_put(platform_uart_t uart, uint8_t byte)
 {
     uart_inst_t *u = uart_of(uart);
@@ -166,13 +163,11 @@ bool platform_uart_put(platform_uart_t uart, uint8_t byte)
     return true;
 }
 
-// передатчик ещё работает: байты в очереди или в сдвиговом регистре
 bool platform_uart_busy(platform_uart_t uart)
 {
     return uart_get_hw(uart_of(uart))->fr & UART_UARTFR_BUSY_BITS;
 }
 
-// всё принятое с прошлой очистки, не больше size байтов
 size_t platform_uart_read(platform_uart_t uart, uint8_t *data, size_t size)
 {
     uart_inst_t *u = uart_of(uart);
@@ -186,8 +181,26 @@ size_t platform_uart_read(platform_uart_t uart, uint8_t *data, size_t size)
     return n;
 }
 
-// признаки ошибок приёма с прошлой очистки, биты PLATFORM_UART_*
 uint32_t platform_uart_errors(platform_uart_t uart)
 {
     return uart_get_hw(uart_of(uart))->rsr & 0xf;
+}
+
+uint32_t platform_uart_baud_set(platform_uart_t uart, uint32_t baud)
+{
+    // записывает делитель и возвращает скорость, которая из него получилась:
+    // на 125 МГц делитель для 115 200 равен 67 + 52/64, выходит 115 207 бит/с.
+    // Модуль на 15 битов выключается сам — скорость меняют, когда линия молчит
+    return uart_set_baudrate(uart_of(uart), baud);
+}
+
+void platform_uart_parity_set(platform_uart_t uart, platform_parity_t parity)
+{
+    static const uart_parity_t parities[] = {
+        UART_PARITY_NONE,
+        UART_PARITY_EVEN,
+        UART_PARITY_ODD,
+    };
+
+    uart_set_format(uart_of(uart), 8, 1, parities[parity]);
 }

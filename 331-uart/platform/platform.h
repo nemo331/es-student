@@ -4,7 +4,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-
 // инициализация периферии прибора
 void platform_init(void);
 
@@ -35,7 +34,7 @@ typedef enum {
 // отпущенная линия, которую поднимает внутренняя подтяжка
 void platform_line_set(platform_line_mode_t mode, bool high);
 
-// ---- модули UART ----
+// ---- UART ----
 
 // модули UART: UART0 — GP0 (TX) и GP1 (RX), UART1 — GP8 (TX) и GP9 (RX)
 typedef enum {
@@ -65,5 +64,17 @@ bool platform_uart_busy(platform_uart_t uart);
 // всё принятое с прошлой очистки, не больше size байтов
 size_t platform_uart_read(platform_uart_t uart, uint8_t *data, size_t size);
 
-// признаки ошибок приёма с прошлой очистки, биты PLATFORM_UART_*
+// признаки ошибок приёма с прошлой очистки
 uint32_t platform_uart_errors(platform_uart_t uart);
+
+// чётность UART
+typedef enum {
+    PLATFORM_PARITY_NONE,
+    PLATFORM_PARITY_EVEN,
+    PLATFORM_PARITY_ODD,
+} platform_parity_t;
+
+// возвращает скорость, которая получилась после округления делителя
+uint32_t platform_uart_baud_set(platform_uart_t uart, uint32_t baud);
+
+void platform_uart_parity_set(platform_uart_t uart, platform_parity_t parity);
