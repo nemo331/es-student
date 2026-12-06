@@ -1,0 +1,15 @@
+задание: 4.1.1
+проект: 411-i2c-spi
+устройство: 2e8a:000a
+серийный номер: 5303284740DF8F1C
+порт: COM7
+начало: 2026-12-06T16:53:23
+   0.001 --> help
+   0.007 <-- help
+   0.017 <-- help             list of commands
+   0.028 <-- info             device passport
+   0.034 <-- i2c_write_reg    <address> <register> <value>
+   0.037 <-- i2c_read_reg     <address> <register>
+   0.039 --> i2c_read_reg 0x76 0xD0
+   0.042 <-- i2c_read_reg 0x76 0xD0
+   0.045 <-- i2c: addr 0x76 reg 0xD0 value 0x60
