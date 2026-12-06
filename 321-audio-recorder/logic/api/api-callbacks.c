@@ -18,6 +18,7 @@
 #include "pi-task/pi-task.h"
 #include "block-task/block-task.h"
 #include "firmware.h"
+#include <math.h>
 
 // период телеметрии по умолчанию
 #define TELEMETRY_DEFAULT_PERIOD_MS 100
@@ -34,6 +35,15 @@
 // наибольший таймаут сторожевого таймера RP2040 (RP2040-E1);
 // тот же предел знает platform
 #define WATCHDOG_MAX_MS 8388
+
+// окно mic_level по умолчанию, мс
+#define MIC_DEFAULT_WINDOW_MS 100
+
+// частота потока микрофона: из неё считаются отсчёты окон mic_*
+#define MIC_SAMPLE_RATE_HZ 44100
+
+// наибольшее число отсчётов окна: буфер захвата
+#define MIC_WINDOW_MAX_SAMPLES 8192
 
 // захват уже запускали: для ответа error: no capture на cap_dump
 static bool capture_was_started;
@@ -481,7 +491,21 @@ static void cmd_cap_dump(const command_t *command)
     }
 }
 
-// ---- команды захвата блока через DMA ----
+// ---- команды захвата блока через DMA и микрофона ----
+
+// запуск захвата, общий для dma_cap, mic_bias и mic_level.
+// Проверка телеметрии переехала сюда из cmd_dma_cap(): она нужна всем трём
+static bool start_block(uint32_t count, block_task_callback_t on_done)
+{
+    // идёт телеметрия или задача не приняла захват
+    if (telemetry_task_get_state() == TELEMETRY_STATE_RUN || !block_task_start(count, on_done))
+    {
+        printf("error: adc busy\n");
+        return false;
+    }
+
+    return true;
+}
 
 // наименьший, наибольший и средний код блока
 static void print_dma_cap(const uint16_t *samples, uint32_t count, uint32_t time_us)
@@ -542,14 +566,101 @@ static void cmd_dma_cap(const command_t *command)
         return;
     }
 
-    // идёт телеметрия или задача не приняла захват
-    if (telemetry_task_get_state() == TELEMETRY_STATE_RUN || !block_task_start(count, print_dma_cap))
+    // ответ придёт, когда блок будет готов
+    start_block(count, print_dma_cap);
+}
+
+// среднее и отклонение от среднего в кодах АЦП: среднеквадратичное и наибольшее
+static void block_stats(const uint16_t *samples, uint32_t count, float *mean, float *rms, float *peak)
+{
+    uint32_t sum = 0;
+    for (uint32_t i = 0; i < count; i++)
     {
-        printf("error: adc busy\n");
+        sum += samples[i];
+    }
+    int32_t center = (int32_t)(sum / count);
+
+    // в целых числах: в float на 8192 отсчётах ядро считало бы в 24 раза дольше
+    uint64_t squares = 0;
+    uint32_t largest = 0;
+    for (uint32_t i = 0; i < count; i++)
+    {
+        int32_t deviation = (int32_t)samples[i] - center;
+        uint32_t size = deviation < 0 ? -deviation : deviation;
+        squares += (uint64_t)(deviation * deviation);
+        if (size > largest)
+        {
+            largest = size;
+        }
+    }
+
+    *mean = (float)sum / count;
+    *rms = sqrtf((float)squares / count);
+    *peak = (float)largest;
+}
+
+static void print_mic_bias(const uint16_t *samples, uint32_t count, uint32_t time_us)
+{
+    (void)time_us;
+
+    float mean, rms, peak;
+    block_stats(samples, count, &mean, &rms, &peak);
+
+    // среднее блока в вольтах
+    printf("mic: bias %.3f V\n", (double)platform_adc_volts(mean));
+}
+
+static void print_mic_level(const uint16_t *samples, uint32_t count, uint32_t time_us)
+{
+    (void)time_us;
+
+    float mean, rms, peak;
+    block_stats(samples, count, &mean, &rms, &peak);
+
+    // окно в миллисекундах: отсчёты × 1000 / частота микрофонного потока
+    uint32_t window_ms = (uint32_t)((uint64_t)count * 1000 / MIC_SAMPLE_RATE_HZ);
+
+    printf("mic: level %.1f mV rms, peak %.1f mV, %u ms\n",
+           (double)(platform_adc_volts(rms) * 1000.0f),
+           (double)(platform_adc_volts(peak) * 1000.0f),
+           (unsigned)window_ms);
+}
+
+static void cmd_mic_bias(const command_t *command)
+{
+    (void)command;
+
+    // окно mic_bias: 100 мс по 44100 Гц — 4410 отсчётов
+    start_block(MIC_SAMPLE_RATE_HZ * MIC_DEFAULT_WINDOW_MS / 1000, print_mic_bias);
+}
+
+static void cmd_mic_level(const command_t *command)
+{
+    // окно — необязательный аргумент, по умолчанию 100 мс
+    uint32_t ms = MIC_DEFAULT_WINDOW_MS;
+
+    if (command->argc > 1)
+    {
+        printf("error: usage mic_level [<ms>]\n");
         return;
     }
 
-    // ответ придёт, когда блок будет готов
+    if (command->argc == 1 && !parse_u32(command->argv[0], &ms))
+    {
+        printf("error: usage mic_level [<ms>]\n");
+        return;
+    }
+
+    // произведение не влезает в 32 бита, если аргумент большой, — считаем в uint64_t
+    uint64_t count = (uint64_t)ms * MIC_SAMPLE_RATE_HZ / 1000;
+
+    if (count == 0 || count > MIC_WINDOW_MAX_SAMPLES)
+    {
+        printf("error: ms must be 1..185\n");
+        return;
+    }
+
+    start_block((uint32_t)count, print_mic_level);
 }
 
 // ---- команды потока ----
@@ -774,6 +885,8 @@ const api_command_t api_commands[] = {
     { "cap_start",         "capture ADC samples: cap_start <N> <period_us>", cmd_cap_start },
     { "cap_dump",          "print capture result and samples", cmd_cap_dump },
     { "dma_cap",           "capture block by DMA: dma_cap <N>", cmd_dma_cap },
+    { "mic_bias",          "microphone DC offset",           cmd_mic_bias },
+    { "mic_level",         "microphone level: mic_level [<ms>]", cmd_mic_level },
     { "stream_start",      "start sample stream: stream_start [8|16]", cmd_stream_start },
     { "stream_stop",       "stop sample stream",             cmd_stream_stop },
     { "generate_tone",     "generate tone on GP20: generate_tone <Hz>", cmd_generate_tone },

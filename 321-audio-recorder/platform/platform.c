@@ -450,6 +450,13 @@ uint32_t platform_block_time_us(void)
     return block_end_us - block_start_us;
 }
 
+float platform_adc_volts(float code)
+{
+    // код × опорное напряжение / число уровней
+    return code * ADC_VREF_V / ADC_LEVELS;
+}
+
+
 // ---- поток отсчётов ----
 
 bool platform_stream_start(uint8_t bits)
