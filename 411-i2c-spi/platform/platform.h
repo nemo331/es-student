@@ -25,3 +25,15 @@ void platform_spi_write(uint8_t cs, uint8_t command, uint8_t value);
 // передать управляющий байт и принять ответ; пауза между ними —
 // для устройств, которым нужно время на подготовку данных
 uint8_t platform_spi_read(uint8_t cs, uint8_t command, uint8_t pause_us);
+
+// запустить функцию на ядре 1, не возвращаясь
+void platform_start_core1(void (*entry)(void));
+
+// инициализация светодиода ведомого
+void platform_slave_init(void);
+
+// включить или выключить светодиод ведомого
+void platform_led_set(bool on);
+
+// миллисекунды с момента включения платы
+uint32_t platform_time_ms(void);
