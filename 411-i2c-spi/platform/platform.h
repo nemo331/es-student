@@ -41,4 +41,15 @@ void platform_slave_init(uint8_t address, platform_register_read_t read_register
 // включить или выключить светодиод ведомого
 void platform_led_set(bool on);
 
+// сброс настроек и очередей ведомого SPI1: в начале каждого кадра
+void platform_spi_slave_reset(void);
+
+// выбор ведомого: true, пока ведущий держит линию выбора низкой
+bool platform_spi_slave_selected(void);
+
+// забрать байт из очереди приёма SPI1; false — очередь пуста
+bool platform_spi_slave_receive(uint8_t *byte);
+
+// положить байт ответа в очередь передачи SPI1
+void platform_spi_slave_reply(uint8_t byte);
 
