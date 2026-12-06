@@ -10,7 +10,7 @@
 
 // секундомеров в приборе; число задаёт проект, по умолчанию — пять
 #ifndef PROFILING_STOPWATCH_COUNT
-#define PROFILING_STOPWATCH_COUNT 6
+#define PROFILING_STOPWATCH_COUNT 5
 #endif
 
 
