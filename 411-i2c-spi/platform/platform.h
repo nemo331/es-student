@@ -29,11 +29,16 @@ uint8_t platform_spi_read(uint8_t cs, uint8_t command, uint8_t pause_us);
 // запустить функцию на ядре 1, не возвращаясь
 void platform_start_core1(void (*entry)(void));
 
-// инициализация светодиода ведомого
-void platform_slave_init(void);
+// функции доступа к регистрам ведомого: их передаёт slave.c
+typedef uint8_t (*platform_register_read_t)(uint8_t reg);
+typedef void (*platform_register_write_t)(uint8_t reg, uint8_t value);
+
+// инициализация ведомого: светодиод и адрес на I²C1
+void platform_slave_init(uint8_t address, platform_register_read_t read_register,
+                         platform_register_write_t write_register);
+
 
 // включить или выключить светодиод ведомого
 void platform_led_set(bool on);
 
-// миллисекунды с момента включения платы
-uint32_t platform_time_ms(void);
+

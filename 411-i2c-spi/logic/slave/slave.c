@@ -1,23 +1,42 @@
 #include "logic/slave/slave.h"
 #include "platform/platform.h"
 
-enum { BLINK_PERIOD_MS = 500 };
+#include <stdatomic.h>
 
-static uint32_t last_change;
-static bool led_on;
+// состояние меняет обработчик I²C в прерывании, а суперцикл читает:
+// _Atomic и atomic_*() снимают вопрос о гонке доступа
+static _Atomic uint8_t led_state;
+
+static uint8_t read_register(uint8_t reg)
+{
+    if (reg == SLAVE_REG_STATE)
+    {
+        return atomic_load_explicit(&led_state, memory_order_relaxed);
+    }
+
+    // CMD только для записи, неизвестные регистры отвечают 0xFF
+    return 0xFF;
+}
+
+static void write_register(uint8_t reg, uint8_t value)
+{
+    if (reg == SLAVE_REG_CMD && (value == 'e' || value == 'd'))
+    {
+        atomic_store_explicit(&led_state, value == 'e', memory_order_relaxed);
+    }
+    else if (reg == SLAVE_REG_STATE && value <= 1)
+    {
+        atomic_store_explicit(&led_state, value, memory_order_relaxed);
+    }
+    // записи других значений и номеров игнорируются
+}
 
 void slave_device_init(void)
 {
-    platform_slave_init();
-    last_change = platform_time_ms();
+    platform_slave_init(SLAVE_I2C_ADDRESS, read_register, write_register);
 }
 
 void slave_device_handle(void)
 {
-    if (platform_time_ms() - last_change >= BLINK_PERIOD_MS)
-    {
-        last_change += BLINK_PERIOD_MS;
-        led_on = !led_on;
-        platform_led_set(led_on);
-    }
+    platform_led_set(atomic_load_explicit(&led_state, memory_order_relaxed) != 0);
 }
