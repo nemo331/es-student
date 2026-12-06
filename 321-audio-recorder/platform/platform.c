@@ -83,6 +83,7 @@ static int stream_channels[2];
 static uint8_t stream_buffers[2][PLATFORM_STREAM_BYTES] __attribute__((aligned(4)));
 static volatile bool stream_ready[2];
 static volatile uint32_t stream_overruns;
+// отсчётов в одном буфере: зависит от разрядности потока
 static uint32_t stream_samples;
 static uint32_t stream_next;
 
@@ -116,16 +117,19 @@ static bool on_capture(repeating_timer_t *timer)
 }
 
 // АЦП в непрерывном режиме с шагом 44,1 кГц, буфер АЦП с запросом DMA
-// на каждый отсчёт
-static void adc_free_running(void)
+// на каждый отсчёт; bits8 — модуль сам отбрасывает четыре младших
+// разряда: в буфер идут старшие 8 бит кода, ядро в сдвиге не участвует
+// (RP2040 Datasheet, раздел «4.9.2.4. Sample FIFO», поле SHIFT регистра FCS)
+static void adc_free_running(bool bits8)
 {
     adc_select_input(ADC_CHANNEL);
-    adc_fifo_setup(true, true, 1, false, false);
+    adc_fifo_setup(true, true, 1, false, bits8);
     adc_set_clkdiv(ADC_CLOCK_HZ / PLATFORM_SAMPLE_RATE_HZ - 1);
 }
 
 // АЦП обратно в режим отсчётов по команде, чтобы get_voltage
-// и телеметрия работали дальше
+// и телеметрия работали дальше; сдвиг здесь всегда выключен —
+// обычные преобразования читают полные 12 бит
 static void adc_one_shot(void)
 {
     adc_run(false);
@@ -200,7 +204,7 @@ void platform_init(void)
     gpio_set_dir(CHARGE_PIN, GPIO_OUT);
     gpio_put(CHARGE_PIN, false);
 
-        // тон: GP20 отдан модулю ШИМ, делитель приводит счёт к 1 МГц,
+    // тон: GP20 отдан модулю ШИМ, делитель приводит счёт к 1 МГц,
     // порог 0 — пока тон не нужен, на выводе держится ноль при любом TOP,
     // поэтому TOP здесь не задают; его назначит platform_tone_set()
     gpio_set_function(TONE_PIN, GPIO_FUNC_PWM);
@@ -415,7 +419,8 @@ bool platform_block_start(uint32_t count)
         return false;
     }
 
-    adc_free_running();
+    // блок всегда читает полные 12 бит: сдвиг включается только потоку
+    adc_free_running(false);
 
     // 16-битные передачи из одного адреса в растущий, по запросу АЦП
     dma_channel_config cfg = dma_channel_get_default_config(block_channel);
@@ -456,18 +461,22 @@ float platform_adc_volts(float code)
     return code * ADC_VREF_V / ADC_LEVELS;
 }
 
-
 // ---- поток отсчётов ----
 
 bool platform_stream_start(uint8_t bits)
 {
-    if (adc_user != ADC_FREE || bits != 16)
+    if (adc_user != ADC_FREE || (bits != 8 && bits != 16))
     {
         return false;
     }
 
-    stream_samples = PLATFORM_STREAM_BYTES / 2;
-    adc_free_running();
+    // при 8 битах в буфер на PLATFORM_STREAM_BYTES байт помещается
+    // 1024 отсчёта по байту, при 16 — вдвое меньше по два байта;
+    // длина кадра в обоих случаях одна и та же, 1030 байт
+    stream_samples = bits == 8 ? PLATFORM_STREAM_BYTES : PLATFORM_STREAM_BYTES / 2;
+
+    // при 8 битах АЦП сам отбрасывает четыре младших разряда
+    adc_free_running(bits == 8);
 
     // канал i пишет в буфер i и по окончании запускает другой канал
     for (int i = 0; i < 2; i++)
@@ -476,7 +485,8 @@ bool platform_stream_start(uint8_t bits)
         int next_channel = stream_channels[(i + 1) % 2];
 
         dma_channel_config cfg = dma_channel_get_default_config(stream_channels[i]);
-        channel_config_set_transfer_data_size(&cfg, DMA_SIZE_16);
+        // размер передачи по разрядности: байты или полуслова
+        channel_config_set_transfer_data_size(&cfg, bits == 8 ? DMA_SIZE_8 : DMA_SIZE_16);
         channel_config_set_read_increment(&cfg, false);
         channel_config_set_write_increment(&cfg, true);
         channel_config_set_dreq(&cfg, DREQ_ADC);
