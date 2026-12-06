@@ -15,6 +15,7 @@ target_include_directories(platform PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(platform PRIVATE
     pico_stdlib
     hardware_i2c
+    hardware_spi
 )
 
 add_library(logic STATIC
@@ -30,6 +31,7 @@ target_link_libraries(logic
 add_executable(${PROJECT_NAME} main.c)
 
 target_link_libraries(${PROJECT_NAME} logic platform pico_stdlib)
+
 
 pico_enable_stdio_usb(${PROJECT_NAME} 1)
 pico_enable_stdio_uart(${PROJECT_NAME} 0)

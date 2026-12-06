@@ -15,3 +15,13 @@ bool platform_i2c_write(uint8_t address, uint8_t reg, uint8_t value);
 // прочитать регистр устройства: номер регистра передаётся отдельным
 // обращением с повторным START, затем читается один байт
 bool platform_i2c_read(uint8_t address, uint8_t reg, uint8_t *value);
+
+// линии выбора SPI: 0x00 — датчик на GP16, 0x01 — учебное ведомое на GP5
+#define PLATFORM_SPI_CS_COUNT 2
+
+// передать управляющий байт и значение под одним сигналом выбора
+void platform_spi_write(uint8_t cs, uint8_t command, uint8_t value);
+
+// передать управляющий байт и принять ответ; пауза между ними —
+// для устройств, которым нужно время на подготовку данных
+uint8_t platform_spi_read(uint8_t cs, uint8_t command, uint8_t pause_us);

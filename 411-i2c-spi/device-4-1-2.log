@@ -1,0 +1,18 @@
+задание: 4.1.2
+режим SPI: без датчика
+проект: 411-i2c-spi
+устройство: 2e8a:000a
+серийный номер: 5303284740DF8F1C
+порт: COM7
+начало: 2026-12-06T18:14:04
+   0.000 --> help
+   0.005 <-- help
+   0.013 <-- help             list of commands
+   0.022 <-- info             device passport
+   0.032 <-- i2c_write_reg    <address> <register> <value>
+   0.037 <-- i2c_read_reg     <address> <register>
+   0.044 <-- spi_write        <cs> <command> <value>
+   0.048 <-- spi_read         <cs> <command> [pause_us]
+   0.049 --> spi_read 0x00 0xD0
+   0.063 <-- spi_read 0x00 0xD0
+   0.067 <-- spi: cs 0x00 command 0xD0 value 0x00
