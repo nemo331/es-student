@@ -79,7 +79,6 @@ static const char *status_name(bme280_status_t status)
 
 // ---- команды ----
 
-// перечень печатает механизм в api.c, обработчику help делать нечего
 static void cmd_help(const command_t *command)
 {
     (void)command;
@@ -185,6 +184,37 @@ static void bme_raw(const command_t *command)
 
 }
 
+// печать результата: знак температуры отдельно, иначе от −1 до 0 °C минус потеряется
+static void print_sample(bme280_status_t status, const bme280_sample_t *sample)
+{
+    printf("%s", status_name(status));
+    if (status == BME280_OK)
+    {
+        int32_t t = sample->temperature_centi_c;
+        uint32_t magnitude = (uint32_t)(t < 0 ? -(int64_t)t : t);
+        uint32_t h = sample->humidity_milli_pct;
+
+        printf(" %s%" PRIu32 ".%02" PRIu32 " °C, %" PRIu32
+               " Pa, %" PRIu32 ".%03" PRIu32 " %%RH",
+               t < 0 ? "-" : "", magnitude / 100, magnitude % 100,
+               sample->pressure_pa, h / 1000, h % 1000);
+    }
+
+    puts("");
+}
+
+static void measure(const command_t *command)
+{
+    if (command->argc != 0)
+    {
+        print_sample(BME280_BAD_ARGUMENT, NULL);
+        return;
+    }
+
+    bme280_sample_t sample;
+    print_sample(bme280_measure(&sensor, &sample), &sample);
+}
+
 
 // ---- таблица команд ----
 
@@ -195,6 +225,8 @@ const api_command_t api_commands[] = {
     {"read_regs", "<register> <count>", read_regs},
     {"write_reg", "<register> <value>", write_reg},
     {"bme_raw", "raw T, P and H", bme_raw},
+    {"measure", "T, P and H", measure},
+
 };
 
 const uint32_t api_command_count = sizeof(api_commands) / sizeof(api_commands[0]);

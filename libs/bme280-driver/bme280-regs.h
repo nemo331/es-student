@@ -17,4 +17,6 @@ enum {
     MODE_FORCED = 0x01,
     OSRS_X1 = 0x01,
     CTRL_MEAS_X1 = (OSRS_X1 << 5) | (OSRS_X1 << 2),
+    REG_CAL_TP_H1 = 0x88,
+    REG_CAL_H2_H6 = 0xE1,
 };
