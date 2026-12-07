@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <inttypes.h>
 
 // экземпляр датчика живёт здесь; не указанные поля получили нули,
 // поэтому _init изначально сброшен
@@ -13,8 +14,11 @@ static platform_bme_bus_t bus = {.address = 0x76};
 static bme280_t sensor = {
     .interface = &bus,
     .read = platform_bme_read,
+    .write = platform_bme_write,
+    .time_us = platform_time_us,
     .log = platform_bme_log,
 };
+
 
 // ---- разбор аргументов ----
 
@@ -81,7 +85,6 @@ static void cmd_help(const command_t *command)
     (void)command;
 }
 
-
 static void bme_init(const command_t *command)
 {
     uint8_t address = bus.address;
@@ -147,6 +150,42 @@ static void read_regs(const command_t *command)
     puts("");
 }
 
+static void write_reg(const command_t *command)
+{
+    uint8_t reg, value;
+    if (command->argc != 2 || !read_byte(command->argv[0], &reg) ||
+        !read_byte(command->argv[1], &value))
+    {
+        puts(status_name(BME280_BAD_ARGUMENT));
+        return;
+    }
+
+    puts(status_name(bme280_write_reg(&sensor, reg, value)));
+}
+
+static void bme_raw(const command_t *command)
+{
+    if (command->argc != 0)
+    {
+        puts(status_name(BME280_BAD_ARGUMENT));
+        return;
+    }
+
+    bme280_raw_t raw;
+    bme280_status_t status = bme280_measure_raw(&sensor, &raw);
+
+    printf("%s", status_name(status));
+    if (status == BME280_OK)
+    {
+        // порядок печати: температура, давление, влажность
+        printf(" %" PRIu32 " %" PRIu32 " %" PRIu32,
+               raw.temperature, raw.pressure, (uint32_t)raw.humidity);
+    }
+    puts("");
+
+}
+
+
 // ---- таблица команд ----
 
 const api_command_t api_commands[] = {
@@ -154,6 +193,8 @@ const api_command_t api_commands[] = {
     {"bme_init", "[address]", bme_init},
     {"bme_id", "check chip ID", bme_id},
     {"read_regs", "<register> <count>", read_regs},
+    {"write_reg", "<register> <value>", write_reg},
+    {"bme_raw", "raw T, P and H", bme_raw},
 };
 
 const uint32_t api_command_count = sizeof(api_commands) / sizeof(api_commands[0]);

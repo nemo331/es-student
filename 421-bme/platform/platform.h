@@ -15,3 +15,9 @@ bool platform_bme_read(void *interface, uint8_t reg, uint8_t *buffer, size_t len
 
 // вывести строку диагностики драйвера в стандартный вывод
 void platform_bme_log(void *interface, const char *message);
+
+// передать reg и size байтов данных за одно обращение; false — сбой обмена
+bool platform_bme_write(void *interface, uint8_t reg, const uint8_t *data, size_t size);
+
+// монотонные часы платформы в микросекундах
+uint64_t platform_time_us(void *interface);
