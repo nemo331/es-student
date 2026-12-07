@@ -1,15 +1,16 @@
 #include "api/api-commands.h"
 #include "bme280-driver.h"
+#include "logic.h"
 #include "platform/platform.h"
 
 #include <errno.h>
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <inttypes.h>
 
-// экземпляр датчика живёт здесь; не указанные поля получили нули,
-// поэтому _init изначально сброшен
+// ---- экземпляр датчика и состояние телеметрии ----
+
 static platform_bme_bus_t bus = {.address = 0x76};
 static bme280_t sensor = {
     .interface = &bus,
@@ -19,6 +20,12 @@ static bme280_t sensor = {
     .log = platform_bme_log,
 };
 
+// период телеметрии; ноль означает выключенный вывод
+static uint32_t period_ms;
+// срок следующего опроса в микросекундах платформы
+static uint64_t next_poll_us;
+// при true опрос начинается с повторной инициализации датчика
+static bool telemetry_needs_init = true;
 
 // ---- разбор аргументов ----
 
@@ -77,12 +84,33 @@ static const char *status_name(bme280_status_t status)
     return names[status];
 }
 
-// ---- команды ----
-
 static void cmd_help(const command_t *command)
 {
     (void)command;
 }
+
+// ---- печать результата измерения ----
+
+// знак температуры печатается отдельно, иначе от −1 до 0 °C минус потеряется
+static void print_sample(bme280_status_t status, const bme280_sample_t *sample)
+{
+    printf("%s", status_name(status));
+    if (status == BME280_OK)
+    {
+        int32_t t = sample->temperature_centi_c;
+        uint32_t magnitude = (uint32_t)(t < 0 ? -(int64_t)t : t);
+        uint32_t h = sample->humidity_milli_pct;
+
+        printf(" %s%" PRIu32 ".%02" PRIu32 " °C, %" PRIu32
+               " Pa, %" PRIu32 ".%03" PRIu32 " %%RH",
+               t < 0 ? "-" : "", magnitude / 100, magnitude % 100,
+               sample->pressure_pa, h / 1000, h % 1000);
+    }
+
+    puts("");
+}
+
+// ---- команды датчика ----
 
 static void bme_init(const command_t *command)
 {
@@ -106,7 +134,12 @@ static void bme_init(const command_t *command)
     // без аргументов берётся последний сохранённый адрес
     bus.address = address;
 
-    puts(status_name(bme280_init(&sensor)));
+    bme280_status_t status = bme280_init(&sensor);
+
+    // успешная ручная инициализация сразу разрешает опрос
+    telemetry_needs_init = status != BME280_OK;
+
+    puts(status_name(status));
 }
 
 static void bme_id(const command_t *command)
@@ -181,26 +214,6 @@ static void bme_raw(const command_t *command)
                raw.temperature, raw.pressure, (uint32_t)raw.humidity);
     }
     puts("");
-
-}
-
-// печать результата: знак температуры отдельно, иначе от −1 до 0 °C минус потеряется
-static void print_sample(bme280_status_t status, const bme280_sample_t *sample)
-{
-    printf("%s", status_name(status));
-    if (status == BME280_OK)
-    {
-        int32_t t = sample->temperature_centi_c;
-        uint32_t magnitude = (uint32_t)(t < 0 ? -(int64_t)t : t);
-        uint32_t h = sample->humidity_milli_pct;
-
-        printf(" %s%" PRIu32 ".%02" PRIu32 " °C, %" PRIu32
-               " Pa, %" PRIu32 ".%03" PRIu32 " %%RH",
-               t < 0 ? "-" : "", magnitude / 100, magnitude % 100,
-               sample->pressure_pa, h / 1000, h % 1000);
-    }
-
-    puts("");
 }
 
 static void measure(const command_t *command)
@@ -215,6 +228,66 @@ static void measure(const command_t *command)
     print_sample(bme280_measure(&sensor, &sample), &sample);
 }
 
+static void bme_tm(const command_t *command)
+{
+    uint32_t requested;
+    if (command->argc != 1 ||
+        !read_decimal(command->argv[0], UINT32_MAX, &requested))
+    {
+        puts(status_name(BME280_BAD_ARGUMENT));
+        return;
+    }
+
+    period_ms = requested;
+
+    // первый опрос через один период от момента команды;
+    // период приводится к 64 битам до умножения,
+    // иначе большой период переполнит перевод в микросекунды
+    next_poll_us = platform_time_us(NULL) + (uint64_t)period_ms * 1000;
+
+    puts("BME280_OK");
+}
+
+// ---- периодический опрос ----
+
+void logic_handle(void)
+{
+    if (period_ms == 0)
+    {
+        return;
+    }
+
+    uint64_t now = platform_time_us(NULL);
+    if (now < next_poll_us)
+    {
+        return;
+    }
+
+    // срок назначается от текущего времени до обращения к датчику:
+    // длительность измерения входит в период,
+    // строки идут через заданный интервал
+    next_poll_us = now + (uint64_t)period_ms * 1000;
+
+    bme280_status_t status = BME280_OK;
+    if (telemetry_needs_init)
+    {
+        // работает с сохранённым адресом bus.address,
+        // как ручной вызов через USB
+        status = bme280_init(&sensor);
+    }
+
+    bme280_sample_t sample;
+    if (status == BME280_OK)
+    {
+        status = bme280_measure(&sensor, &sample);
+    }
+
+    // при любом сбое на следующем сроке снова попытка инициализации
+    telemetry_needs_init = status != BME280_OK;
+
+    printf("TM ");
+    print_sample(status, &sample);
+}
 
 // ---- таблица команд ----
 
@@ -226,7 +299,7 @@ const api_command_t api_commands[] = {
     {"write_reg", "<register> <value>", write_reg},
     {"bme_raw", "raw T, P and H", bme_raw},
     {"measure", "T, P and H", measure},
-
+    {"bme_tm", "<period_ms>", bme_tm},
 };
 
 const uint32_t api_command_count = sizeof(api_commands) / sizeof(api_commands[0]);
