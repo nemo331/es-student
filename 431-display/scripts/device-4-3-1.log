@@ -3,13 +3,13 @@
 устройство: 2e8a:000a
 серийный номер: 5303284740DF8F1C
 порт: COM7
-начало: 2026-12-10T16:29:19
+начало: 2026-12-10T19:13:57
    0.000 --> version
-   0.001 <-- version
-   0.002 <-- OK 431-display
+   0.002 <-- version
+   0.003 <-- OK 431-display
    0.003 --> no_such_command
-   0.004 <-- no_such_command
-   0.007 <-- error: unknown command 'no_such_command', try help
+   0.005 <-- no_such_command
+   0.008 <-- error: unknown command 'no_such_command', try help
    0.008 --> disp_test_bus
    0.009 <-- disp_test_bus
    0.011 <-- OK MADCTL 0x48 0xA8 RESTORED
@@ -20,7 +20,7 @@
    0.014 <-- disp_id
    0.015 <-- ERR_DISPLAY
    0.015 --> disp_id 1
-   0.016 <-- disp_id 1
+   0.017 <-- disp_id 1
    0.017 <-- ERR_ARGS
    0.017 --> disp_backlight 0
    0.019 <-- disp_backlight 0

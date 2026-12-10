@@ -1,0 +1,1915 @@
+﻿
+======================================================================
+D:\Repositories\pico\es-student\431-display\api-callbacks.c
+======================================================================
+
+#include "api/api-commands.h"
+#include "api-callbacks.h"
+#include "api-parser/api-parser.h"
+
+#include "middleware/middleware.h"
+
+#include <stdio.h>
+
+static const ili9341_driver_t *ili9341 = NULL;
+
+bool api_init(void *context)
+{
+    if (context == NULL)
+    {
+        return false;
+    }
+
+    const middleware_t *middleware = context;
+    ili9341 = &middleware->ili9341;
+
+    return ili9341_bus_test(ili9341);
+}
+
+static void version_command(const command_t *command)
+{
+    if (command->argc != 0)
+    {
+        puts("ERR_ARGS");
+        return;
+    }
+
+    puts("OK 431-display");
+}
+
+static void test_bus_command(const command_t *command)
+{
+    if (command->argc != 0)
+    {
+        puts("ERR_ARGS");
+        return;
+    }
+
+    if (!ili9341_bus_test(ili9341))
+    {
+        puts("ERR_DISPLAY");
+        return;
+    }
+
+    puts("OK MADCTL 0x48 0xA8 RESTORED");
+}
+
+static void read_id_command(const command_t *command)
+{
+    if (command->argc != 0)
+    {
+        puts("ERR_ARGS");
+        return;
+    }
+
+    uint16_t id;
+
+    if (!ili9341_read_id(ili9341, &id))
+    {
+        puts("ERR_DISPLAY");
+        return;
+    }
+
+    printf("OK ID 0x%04X\n", (unsigned)id);
+}
+
+static void backlight_command(const command_t *command)
+{
+    bool enabled;
+
+    if (!api_parse_backlight(command, &enabled))
+    {
+        puts("ERR_ARGS");
+        return;
+    }
+
+    ili9341_set_backlight(ili9341, enabled);
+    puts("OK");
+}
+
+const api_command_t api_commands[] = {
+    {"version", "show firmware name", version_command},
+    {"disp_test_bus", "check SPI connection", test_bus_command},
+    {"disp_id", "read controller ID", read_id_command},
+    {"disp_backlight", "<0|1>", backlight_command},
+};
+
+const uint32_t api_command_count = sizeof api_commands / sizeof api_commands[0];
+
+
+======================================================================
+D:\Repositories\pico\es-student\431-display\api-callbacks.h
+======================================================================
+
+#pragma once
+
+#include <stdbool.h>
+
+bool api_init(void *context);
+
+
+======================================================================
+D:\Repositories\pico\es-student\431-display\api-parser\api-parser.c
+======================================================================
+
+#include "api-parser/api-parser.h"
+
+#include <string.h>
+
+bool api_parse_backlight(const command_t *command, bool *enabled)
+{
+    if (command->argc != 1)
+        return false;
+
+    const char *arg = command->argv[0];
+    if (strcmp(arg, "0") != 0 && strcmp(arg, "1") != 0)
+        return false;
+
+    *enabled = arg[0] == '1';
+    return true;
+}
+
+
+======================================================================
+D:\Repositories\pico\es-student\431-display\api-parser\api-parser.h
+======================================================================
+
+#pragma once
+
+#include "mif/display-mif.h"
+#include "stdio-text-protocol/stdio-text-protocol.h"
+
+bool api_parse_backlight(const command_t *command, bool *enabled);
+bool api_parse_screen(const command_t *command, display_mif_color_t *rgb);
+bool api_parse_pixel(const command_t *command, uint16_t *x, uint16_t *y,
+                     display_mif_color_t *rgb);
+bool api_parse_shape(const command_t *command, uint16_t *x, uint16_t *y,
+                     uint16_t *a, uint16_t *b, display_mif_color_t *rgb);
+bool api_parse_text(const command_t *command, uint16_t *x, uint16_t *y,
+                    display_mif_color_t *fg, display_mif_color_t *bg, const char **text);
+
+
+======================================================================
+D:\Repositories\pico\es-student\431-display\CMakeLists.txt
+======================================================================
+
+cmake_minimum_required(VERSION 3.15)
+
+set(PICO_BOARD pico)
+include(pico_sdk_import.cmake)
+project(431_display)
+pico_sdk_init()
+
+add_compile_options(-Wall)
+add_compile_definitions(PICO_STDIO_USB_STDOUT_TIMEOUT_US=10000)
+
+add_subdirectory(../libs/stdio-text-protocol stdio-text-protocol)
+add_subdirectory(../libs/api api)
+add_subdirectory(../libs/interfaces interfaces)
+add_subdirectory(../libs/ili9341 ili9341)
+
+add_library(platform STATIC platform/platform.c)
+target_include_directories(platform PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+# pif PUBLIC: pif_t Р»РµР¶РёС‚ РІ РѕС‚РєСЂС‹С‚РѕРј platform.h, РїРѕСЌС‚РѕРјСѓ Р·Р°РіРѕР»РѕРІРєРё
+# interfaces РґРѕР»Р¶РЅС‹ Р±С‹С‚СЊ РІРёРґРЅС‹ РІСЃРµРј, РєС‚Рѕ РїРѕРґРєР»СЋС‡Р°РµС‚ platform.h
+target_link_libraries(platform PUBLIC pif PRIVATE hardware_spi pico_stdlib)
+
+add_library(middleware STATIC middleware/middleware.c)
+target_include_directories(middleware PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(middleware PUBLIC ili9341 pif)
+
+add_executable(${PROJECT_NAME}
+    main.c
+    api-callbacks.c
+    api-parser/api-parser.c
+)
+target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(${PROJECT_NAME} PRIVATE api platform middleware ili9341 pif pico_stdlib)
+
+pico_enable_stdio_usb(${PROJECT_NAME} 1)
+pico_enable_stdio_uart(${PROJECT_NAME} 0)
+pico_add_extra_outputs(${PROJECT_NAME})
+
+
+======================================================================
+D:\Repositories\pico\es-student\431-display\interfaces\pif.h
+======================================================================
+
+#pragma once
+
+#include "pif/gpio-pif.h"
+#include "pif/spi-pif.h"
+#include "pif/time-pif.h"
+
+typedef struct
+{
+    spi_pif_t spi;
+    gpio_pif_t cs;
+    gpio_pif_t dc;
+    gpio_pif_t reset;
+    gpio_pif_t backlight;
+    time_pif_t time;
+} pif_t;
+
+
+======================================================================
+D:\Repositories\pico\es-student\431-display\main.c
+======================================================================
+
+#include "api/api.h"
+#include "api-callbacks.h"
+#include "platform/platform.h"
+#include "middleware/middleware.h"
+
+int main(void)
+{
+    pif_t *pif = platform_init();
+    middleware_t *middleware = middleware_init(pif);
+
+    api_init(middleware);
+    stdio_text_protocol_init();
+
+    while (1)
+    {
+        const command_t *command = stdio_text_protocol_handle_with_tail();
+        if (command != NULL)
+        {
+            api_handle(command);
+        }
+    }
+}
+
+
+======================================================================
+D:\Repositories\pico\es-student\431-display\middleware\middleware.c
+======================================================================
+
+#include "middleware.h"
+
+static middleware_t middleware = {0};
+
+middleware_t *middleware_init(pif_t *pif)
+{
+    ili9341_init(&middleware.ili9341, &middleware.display, &pif->spi, &pif->cs, &pif->dc,
+                 &pif->reset, &pif->backlight, &pif->time);
+
+    ili9341_start(&middleware.ili9341);
+
+    return &middleware;
+}
+
+
+======================================================================
+D:\Repositories\pico\es-student\431-display\middleware\middleware.h
+======================================================================
+
+#pragma once
+
+#include "interfaces/pif.h"
+#include "ili9341/ili9341-driver.h"
+
+typedef struct
+{
+    ili9341_driver_t ili9341;
+    display_mif_t display;
+} middleware_t;
+
+middleware_t *middleware_init(pif_t *pif);
+
+
+======================================================================
+D:\Repositories\pico\es-student\431-display\pico_sdk_import.cmake
+======================================================================
+
+# This is a copy of <PICO_SDK_PATH>/external/pico_sdk_import.cmake
+
+# This can be dropped into an external project to help locate this SDK
+# It should be include()ed prior to project()
+
+# Copyright 2020 (c) 2020 Raspberry Pi (Trading) Ltd.
+#
+# Redistribution and use in source and binary forms, with or without modification, are permitted provided that the
+# following conditions are met:
+#
+# 1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following
+# disclaimer.
+#
+# 2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following
+# disclaimer in the documentation and/or other materials provided with the distribution.
+#
+# 3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote products
+# derived from this software without specific prior written permission.
+#
+# THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES,
+# INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+# DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+# SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+# SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
+# WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+# THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+if (DEFINED ENV{PICO_SDK_PATH} AND (NOT PICO_SDK_PATH))
+    set(PICO_SDK_PATH $ENV{PICO_SDK_PATH})
+    message("Using PICO_SDK_PATH from environment ('${PICO_SDK_PATH}')")
+endif ()
+
+if (DEFINED ENV{PICO_SDK_FETCH_FROM_GIT} AND (NOT PICO_SDK_FETCH_FROM_GIT))
+    set(PICO_SDK_FETCH_FROM_GIT $ENV{PICO_SDK_FETCH_FROM_GIT})
+    message("Using PICO_SDK_FETCH_FROM_GIT from environment ('${PICO_SDK_FETCH_FROM_GIT}')")
+endif ()
+
+if (DEFINED ENV{PICO_SDK_FETCH_FROM_GIT_PATH} AND (NOT PICO_SDK_FETCH_FROM_GIT_PATH))
+    set(PICO_SDK_FETCH_FROM_GIT_PATH $ENV{PICO_SDK_FETCH_FROM_GIT_PATH})
+    message("Using PICO_SDK_FETCH_FROM_GIT_PATH from environment ('${PICO_SDK_FETCH_FROM_GIT_PATH}')")
+endif ()
+
+if (DEFINED ENV{PICO_SDK_FETCH_FROM_GIT_TAG} AND (NOT PICO_SDK_FETCH_FROM_GIT_TAG))
+    set(PICO_SDK_FETCH_FROM_GIT_TAG $ENV{PICO_SDK_FETCH_FROM_GIT_TAG})
+    message("Using PICO_SDK_FETCH_FROM_GIT_TAG from environment ('${PICO_SDK_FETCH_FROM_GIT_TAG}')")
+endif ()
+
+if (PICO_SDK_FETCH_FROM_GIT AND NOT PICO_SDK_FETCH_FROM_GIT_TAG)
+  set(PICO_SDK_FETCH_FROM_GIT_TAG "master")
+  message("Using master as default value for PICO_SDK_FETCH_FROM_GIT_TAG")
+endif()
+
+set(PICO_SDK_PATH "${PICO_SDK_PATH}" CACHE PATH "Path to the Raspberry Pi Pico SDK")
+set(PICO_SDK_FETCH_FROM_GIT "${PICO_SDK_FETCH_FROM_GIT}" CACHE BOOL "Set to ON to fetch copy of SDK from git if not otherwise locatable")
+set(PICO_SDK_FETCH_FROM_GIT_PATH "${PICO_SDK_FETCH_FROM_GIT_PATH}" CACHE FILEPATH "location to download SDK")
+set(PICO_SDK_FETCH_FROM_GIT_TAG "${PICO_SDK_FETCH_FROM_GIT_TAG}" CACHE FILEPATH "release tag for SDK")
+
+if (NOT PICO_SDK_PATH)
+    if (PICO_SDK_FETCH_FROM_GIT)
+        include(FetchContent)
+        set(FETCHCONTENT_BASE_DIR_SAVE ${FETCHCONTENT_BASE_DIR})
+        if (PICO_SDK_FETCH_FROM_GIT_PATH)
+            get_filename_component(FETCHCONTENT_BASE_DIR "${PICO_SDK_FETCH_FROM_GIT_PATH}" REALPATH BASE_DIR "${CMAKE_SOURCE_DIR}")
+        endif ()
+        FetchContent_Declare(
+                pico_sdk
+                GIT_REPOSITORY https://github.com/raspberrypi/pico-sdk
+                GIT_TAG ${PICO_SDK_FETCH_FROM_GIT_TAG}
+        )
+
+        if (NOT pico_sdk)
+            message("Downloading Raspberry Pi Pico SDK")
+            # GIT_SUBMODULES_RECURSE was added in 3.17
+            if (${CMAKE_VERSION} VERSION_GREATER_EQUAL "3.17.0")
+                FetchContent_Populate(
+                        pico_sdk
+                        QUIET
+                        GIT_REPOSITORY https://github.com/raspberrypi/pico-sdk
+                        GIT_TAG ${PICO_SDK_FETCH_FROM_GIT_TAG}
+                        GIT_SUBMODULES_RECURSE FALSE
+
+                        SOURCE_DIR ${FETCHCONTENT_BASE_DIR}/pico_sdk-src
+                        BINARY_DIR ${FETCHCONTENT_BASE_DIR}/pico_sdk-build
+                        SUBBUILD_DIR ${FETCHCONTENT_BASE_DIR}/pico_sdk-subbuild
+                )
+            else ()
+                FetchContent_Populate(
+                        pico_sdk
+                        QUIET
+                        GIT_REPOSITORY https://github.com/raspberrypi/pico-sdk
+                        GIT_TAG ${PICO_SDK_FETCH_FROM_GIT_TAG}
+
+                        SOURCE_DIR ${FETCHCONTENT_BASE_DIR}/pico_sdk-src
+                        BINARY_DIR ${FETCHCONTENT_BASE_DIR}/pico_sdk-build
+                        SUBBUILD_DIR ${FETCHCONTENT_BASE_DIR}/pico_sdk-subbuild
+                )
+            endif ()
+
+            set(PICO_SDK_PATH ${pico_sdk_SOURCE_DIR})
+        endif ()
+        set(FETCHCONTENT_BASE_DIR ${FETCHCONTENT_BASE_DIR_SAVE})
+    else ()
+        message(FATAL_ERROR
+                "SDK location was not specified. Please set PICO_SDK_PATH or set PICO_SDK_FETCH_FROM_GIT to on to fetch from git."
+                )
+    endif ()
+endif ()
+
+get_filename_component(PICO_SDK_PATH "${PICO_SDK_PATH}" REALPATH BASE_DIR "${CMAKE_BINARY_DIR}")
+if (NOT EXISTS ${PICO_SDK_PATH})
+    message(FATAL_ERROR "Directory '${PICO_SDK_PATH}' not found")
+endif ()
+
+set(PICO_SDK_INIT_CMAKE_FILE ${PICO_SDK_PATH}/pico_sdk_init.cmake)
+if (NOT EXISTS ${PICO_SDK_INIT_CMAKE_FILE})
+    message(FATAL_ERROR "Directory '${PICO_SDK_PATH}' does not appear to contain the Raspberry Pi Pico SDK")
+endif ()
+
+set(PICO_SDK_PATH ${PICO_SDK_PATH} CACHE PATH "Path to the Raspberry Pi Pico SDK" FORCE)
+
+include(${PICO_SDK_INIT_CMAKE_FILE})
+
+
+======================================================================
+D:\Repositories\pico\es-student\431-display\platform\platform.c
+======================================================================
+
+#include "platform.h"
+
+#include "hardware/spi.h"
+#include "pico/stdlib.h"
+
+#define PLATFORM_MISO_PIN 16
+#define PLATFORM_CS_PIN 17
+#define PLATFORM_SCK_PIN 18
+#define PLATFORM_MOSI_PIN 19
+#define PLATFORM_DC_PIN 20
+#define PLATFORM_RESET_PIN 21
+#define PLATFORM_BACKLIGHT_PIN 22
+#define PLATFORM_SPI_HZ 10000000
+
+typedef enum
+{
+    PLATFORM_GPIO_PULL_DISABLE = 0,
+    PLATFORM_GPIO_PULL_UP = 1,
+    PLATFORM_GPIO_PULL_DOWN = 2,
+} platform_gpio_pull_t;
+
+typedef struct
+{
+    uint pin;
+    int dir;
+    bool init_level;
+    platform_gpio_pull_t pull;
+} platform_gpio_t;
+
+typedef struct
+{
+    platform_gpio_t cs;
+    platform_gpio_t dc;
+    platform_gpio_t reset;
+    platform_gpio_t backlight;
+} platform_t;
+
+static pif_t pif = {0};
+static platform_t platform = {0};
+
+static void platform_gpio_set(void *context, bool high);
+static bool platform_gpio_get(void *context);
+
+static bool platform_init_gpio(gpio_pif_t *gpio_pif, platform_gpio_t *gpio,
+                               uint pin, int dir, bool init_level,
+                               platform_gpio_pull_t pull)
+{
+    if (pin >= NUM_BANK0_GPIOS)
+        return false;
+
+    *gpio = (platform_gpio_t){
+        .pin = pin,
+        .dir = dir,
+        .init_level = init_level,
+        .pull = pull,
+    };
+
+    gpio_init(pin);
+    gpio_set_pulls(pin, pull == PLATFORM_GPIO_PULL_UP, pull == PLATFORM_GPIO_PULL_DOWN);
+    if (dir == GPIO_OUT)
+        gpio_put(pin, init_level);
+    gpio_set_dir(pin, dir);
+
+    gpio_pif->context = gpio;
+    gpio_pif->get = platform_gpio_get;
+    gpio_pif->set = platform_gpio_set;
+
+    return true;
+}
+
+static void platform_gpio_set(void *context, bool high)
+{
+    if (context == NULL)
+        return;
+
+    const platform_gpio_t *gpio = context;
+    gpio_put(gpio->pin, high);
+}
+
+static bool platform_gpio_get(void *context)
+{
+    if (context == NULL)
+        return false;
+
+    const platform_gpio_t *gpio = context;
+    return gpio_get(gpio->pin);
+}
+
+static void platform_delay_ms(void *context, uint32_t ms)
+{
+    (void)context;
+    sleep_ms(ms);
+}
+
+static uint64_t platform_now_ms(void *context)
+{
+    (void)context;
+    return time_us_64() / 1000u;
+}
+
+static size_t platform_spi_read(void *context, uint8_t *buffer, size_t length)
+{
+    return (size_t)spi_read_blocking(context, 0, buffer, length);
+}
+
+static size_t platform_spi_write(void *context, const uint8_t *data, size_t size)
+{
+    return (size_t)spi_write_blocking(context, data, size);
+}
+
+pif_t *platform_init(void)
+{
+    spi_init(spi0, PLATFORM_SPI_HZ);
+    gpio_set_function(PLATFORM_MISO_PIN, GPIO_FUNC_SPI);
+    gpio_set_function(PLATFORM_SCK_PIN, GPIO_FUNC_SPI);
+    gpio_set_function(PLATFORM_MOSI_PIN, GPIO_FUNC_SPI);
+    gpio_pull_down(PLATFORM_MISO_PIN);
+
+    pif.spi.context = spi0;
+    pif.spi.read = platform_spi_read;
+    pif.spi.write = platform_spi_write;
+
+    platform_init_gpio(&pif.cs, &platform.cs, PLATFORM_CS_PIN, GPIO_OUT, true, PLATFORM_GPIO_PULL_DISABLE);
+    platform_init_gpio(&pif.dc, &platform.dc, PLATFORM_DC_PIN, GPIO_OUT, false, PLATFORM_GPIO_PULL_DISABLE);
+    platform_init_gpio(&pif.reset, &platform.reset, PLATFORM_RESET_PIN, GPIO_OUT, true, PLATFORM_GPIO_PULL_DISABLE);
+    platform_init_gpio(&pif.backlight, &platform.backlight, PLATFORM_BACKLIGHT_PIN, GPIO_OUT, false, PLATFORM_GPIO_PULL_DISABLE);
+
+    pif.time.delay_ms = platform_delay_ms;
+    pif.time.now_ms = platform_now_ms;
+
+    stdio_init_all();
+
+    return &pif;
+}
+
+
+======================================================================
+D:\Repositories\pico\es-student\431-display\platform\platform.h
+======================================================================
+
+#pragma once
+
+#include "interfaces/pif.h"
+
+pif_t *platform_init(void);
+
+
+======================================================================
+D:\Repositories\pico\es-student\431-display\scripts\__pycache__\display_link.cpython-313.pyc
+======================================================================
+
+у
+    ”Џkд  г                   уp   • S r SSKrSSKJr  SSKJr  SSKrSSKrSSKrSSKJ	r	  S
+S jr
+S r " S S	5      rg)uC   РћР±РјРµРЅ СЃ РґРёСЃРїР»РµРµРј С‡РµСЂРµР· USB. РќСѓР¶РµРЅ pyserial.й    N)Ъdatetime)ЪPath)Ъ
+list_portsc                 у@  • [         R                  " 5        Vs/ s H8  nUR                  UR                  4S:X  d  M!  U b  UR                  U :X  d  M6  UPM:     nn[        U5      S:w  a  [        S5      eUS   [        R                  " US   R                  SSS94$ s  snf )N)iЉ.  й
+   й   uY   РџРѕРґРєР»СЋС‡РёС‚Рµ РѕРґРЅСѓ Pico РёР»Рё СѓРєР°Р¶РёС‚Рµ РµС‘ РїРѕСЂС‚ С‡РµСЂРµР· --port.r   gљ™™™™™№?)ЪtimeoutЪwrite_timeout)	r   ЪcomportsЪvidЪpidЪdeviceЪlenЪ
+ValueErrorЪserialЪSerial)Ъ	requestedЪportЪboardss      ЪCD:\Repositories\pico\es-student\431-display\scripts\display_link.pyЪ	open_picor      sќ   Ђ Ь)Ч2Т2Ф4у CТ4ђtШ—(‘(DџH™HР%Р)9С9у аС$ЁЇ©°yС(@ч С4ЂFр Cф €6ѓ{ђaУЬРtУuРuШђ!‰9”f—m’m FЁ1ЎIЧ$4С$4ёcРQRСSРSРSщтCs    BјBБBc           	      уt  • SU  3n[         R                  " SU S3S9nUR                  SSS9  UR                  5       n[	        [
+        5      R                  SU  S	35      n [        UR                  5      u  pgU   UR                  S
+SS9 n[        SU S3US9  [        SUR                  S SUR                  S 3US9  [        SUR                   3US9  [        SUR                   3US9  [        S[        R                   " 5       R#                  SS9 3US9  U" [%        Xx5      5        [        SU S3US9  S S S 5        S S S 5        [        SU SUR,                   35        g ! , (       d  f       N2= f! , (       d  f       N;= f! [&        [(        4 a  n	UR+                  SU	 S35         S n	A	NhS n	A	ff = f)Nz4.3.u   РџСЂРѕРІРµСЂРєР° u    РїРѕ USB. РќСѓР¶РµРЅ pyserial.)Ъdescriptionz--portu   РџРѕСЂС‚ Pico)Ъhelpzdevice-4-3-z.logЪwzutf-8)Ъencodingu   Р·Р°РґР°РЅРёРµ: u   
+РїСЂРѕРµРєС‚: 431-display©Ъfileu   СѓСЃС‚СЂРѕР№СЃС‚РІРѕ: Ъ04xЪ:u   СЃРµСЂРёР№РЅС‹Р№ РЅРѕРјРµСЂ: u
+   РїРѕСЂС‚: u   РЅР°С‡Р°Р»Рѕ: Ъseconds)Ъtimespecu    РїСЂРѕС€Р»Р°r   Ъ
+u    РїСЂРѕС€Р»Р°. Р–СѓСЂРЅР°Р» )ЪargparseЪArgumentParserЪadd_argumentЪ
+parse_argsr   Ъ__file__Ъ	with_namer   r   ЪopenЪprintr   r   Ъserial_numberr   r   ЪnowЪ	isoformatЪDisplayLinkЪOSErrorr   ЪexitЪname)
+ЪstageЪcheckЪtaskЪparserЪargsЪpathЪboardr   ЪlogЪerrors
+             r   Ъ	run_checkr<      sћ  Ђ Шђ%ђ€>ЂDЬЧ$Т$Р3DАTАFРJiР1jСkЂFШ
+ЧС РС7ШЧСУЂDЬ”‹>Ч#С# k°%°ёР$=У>ЂDр%Ь §	Ў	У*‰€Ъђ4—9‘9SЁ7ђ9С3°sЬР$ T FР*EРFИSТQЬР*Ё5Ї9©9°SЁ/ёё5ї9№9АSё/РJРQTТUЬР1°%Ч2EС2EР1FРGИcТRЬђJuџ|™|nР-°CТ8ЬђN¤8§<ў<Ј>Ч#;С#;АYР#;Р#OР"PРQРX[Т\Щ”+dУ(Ф)ЬР% d VЁ=Р9АТDч 4ЏTф 
+РdVР#?АЗ	Б	ё{Р
+KХLч 4Х3ъЏTЌTыф ”ZР у %ШЏ‰ђA% ђ|Ч$С$ыр%ъsO   Б!F Б:E7ВB/E&Д:E7ЕF Е&
+E4	Е0E7Е7
+FЖF ЖF ЖF7ЖF2Ж2F7c                   у:   • \ rS rSrS	S jrS rS
+S jrS rS rSr	g)r/   й,   Nc                 уP   • Xl         X l        [        R                  " 5       U l        g ©N)r   r:   ЪtimeЪ	monotonicЪstarted)Ъselfr   r:   s      r   Ъ__init__ЪDisplayLink.__init__-   s   Ђ ШЊ	ШЊЬ—~’~У'€Ќу    c                 у   • U R                   b=  [        R                  " 5       U R                  -
+  n[	        US SU 3U R                   S9  g g )Nz8.3fЪ r   )r:   rA   rB   rC   r+   )rD   ЪlineЪelapseds      r   ЪrecordЪDisplayLink.record2   sA   Ђ ШЏ8‰8СЬ—n’nУ&ЁЇ©С5€GЬђWTђN ! D 6Р*°·±У:р  rG   c                 уl  • U R                  SU 35        U R                  R                  US-   R                  S5      5        [        R
+                  " 5       S-   n[        R
+                  " 5       U:  aґ  U R                  R                  5       R                  SS5      R                  S5      nU(       a  U R                  SU 35        UR                  S5      (       a/  [        R                  " X$5      nUc  [        U S	U S
+U S35      eU$ [        R
+                  " 5       U:  a  Mґ  [        SU S35      e)Nz--> r#   Ъasciiй   Ъreplacez
+z<-- )ЪOKЪERR_zerror: u    в†’ u   . РћР¶РёРґР°Р»РѕСЃСЊ Ъ.u   РќРµС‚ РѕС‚РІРµС‚Р° РЅР° )rL   r   ЪwriteЪencoderA   rB   ЪreadlineЪdecodeЪrstripЪ
+startswithЪreЪ	fullmatchr   )rD   ЪcommandЪexpectedЪdeadlineЪreplyЪmatchs         r   r]   ЪDisplayLink.command7   s  Ђ ШЏ‰ђd7)Р$Ф%ШЏ	‰	Џ‰ 4™Ч/С/°У8Ф9Ь—>’>У# aС'€ЬЏnЉnУ У)Ш—I‘IЧ&С&У(Ч/С/°ёУCЧJСJИ6УR€EЮШ—‘d 5 'NФ+ШЧСР 9Ч:С:Ьџљ XУ5ђШ‘=Ь$Ё y°°e°WР<QРRZРQ[Р[\Р%]У^Р^Шђф ЏnЉnУ Х)ф Р4°W°IёQР?У@Р@rG   c                 уt   • U R                  SS5      n[        [        [        UR	                  5       5      5      $ )NЪ	disp_sizezOK ([1-9][0-9]*) ([1-9][0-9]*))r]   ЪtupleЪmapЪintЪgroups)rD   ra   s     r   ЪsizeЪDisplayLink.sizeF   s+   Ђ Ш—‘[Р*KУL€Ь”Sњeџl™l›nУ-У.Р.rG   c           	      у„  • Uu  pVSUs=:  a  U::  a(  O  O%SUs=:  a  U::  a  O  O[        U5      SU-  U-  :X  d  [        S5      eXR-
+  S-  Xc-
+  S-  p‡[        S[        U5      S5       HU  n	[        U	S-  U5      u  p«XU	S-    R	                  5       R                  5       nU R                  SX{-    SXЉ-    SU 35        MW     g )Nr   й   ua   Р Р°Р·РјРµСЂ РґР°РЅРЅС‹С… RGB РёР»Рё РѕР±Р»Р°СЃС‚Рё РЅРµ СЃРѕРѕС‚РІРµС‚СЃС‚РІСѓРµС‚ СЌРєСЂР°РЅСѓ.й   zdisp_px rI   z 0x)r   r   ЪrangeЪdivmodЪhexЪupperr]   )rD   ЪdataЪwidthЪheightЪcanvasЪscreen_wЪscreen_hЪx0Ъy0ЪoffsetЪyЪxЪcolors                r   ЪpaintЪDisplayLink.paintJ   sР   Ђ Ш#С€ШђEХ%XЦ%Ё!ЁfХ*@ёЦ*@Ь“I  UЎЁVС!3У3Ьр  Aу  Bр  BаС" qС(Ё8С+<АС*B€BЬAњs 4›yЁ!Ц,€FЬ& A™+ uУ-‰D€AШ ЁЎ
+Р+Ч/С/У1Ч7С7У9€EШЏL‰L8 BЎF 8Ё1ЁR©VЁH°Cё°wР?Ц@т -rG   )r:   r   rC   r@   )rR   )
+Ъ__name__Ъ
+__module__Ъ__qualname__Ъ__firstlineno__rE   rL   r]   ri   r~   Ъ__static_attributes__© rG   r   r/   r/   ,   s   † ф(т
+;ф
+Aт/х
+ArG   r/   r@   )Ъ__doc__r$   r   Ъpathlibr   r[   rA   r   Ъserial.toolsr   r   r<   r/   r…   rG   r   Ъ<module>r‰      s5   рЩ Iг Э Э Ы 	Ы г Э #фTтMч,(Aт (ArG   
+
+======================================================================
+D:\Repositories\pico\es-student\431-display\scripts\check-4-3-1.py
+======================================================================
+
+"""РџСЂРѕРІРµСЂРєР° РѕР±РјРµРЅР° СЃ ILI9341 Рё СѓРїСЂР°РІР»РµРЅРёСЏ РїРѕРґСЃРІРµС‚РєРѕР№."""
+
+from display_link import run_check
+
+
+def check(link):
+    link.command("version", r"OK 431-display")
+    link.command("no_such_command", r"error: unknown command 'no_such_command', try help")
+    link.command("disp_test_bus", r"OK MADCTL 0x48 0xA8 RESTORED")
+    link.command("disp_test_bus 1", r"ERR_ARGS")
+    link.command("disp_id", r"OK ID 0x(?!(?:0000|FFFF)$)[0-9A-F]{4}|ERR_DISPLAY")
+    link.command("disp_id 1", r"ERR_ARGS")
+    link.command("disp_backlight 0")
+    link.command("disp_backlight 1")
+    link.command("disp_backlight 2", r"ERR_ARGS")
+
+
+if __name__ == "__main__":
+    run_check(1, check)
+
+
+======================================================================
+D:\Repositories\pico\es-student\431-display\scripts\device-4-3-1.log
+======================================================================
+
+Р·Р°РґР°РЅРёРµ: 4.3.1
+РїСЂРѕРµРєС‚: 431-display
+СѓСЃС‚СЂРѕР№СЃС‚РІРѕ: 2e8a:000a
+СЃРµСЂРёР№РЅС‹Р№ РЅРѕРјРµСЂ: 5303284740DF8F1C
+РїРѕСЂС‚: COM7
+РЅР°С‡Р°Р»Рѕ: 2026-12-10T16:29:19
+   0.000 --> version
+   0.001 <-- version
+   0.002 <-- OK 431-display
+   0.003 --> no_such_command
+   0.004 <-- no_such_command
+   0.007 <-- error: unknown command 'no_such_command', try help
+   0.008 --> disp_test_bus
+   0.009 <-- disp_test_bus
+   0.011 <-- OK MADCTL 0x48 0xA8 RESTORED
+   0.011 --> disp_test_bus 1
+   0.012 <-- disp_test_bus 1
+   0.013 <-- ERR_ARGS
+   0.013 --> disp_id
+   0.014 <-- disp_id
+   0.015 <-- ERR_DISPLAY
+   0.015 --> disp_id 1
+   0.016 <-- disp_id 1
+   0.017 <-- ERR_ARGS
+   0.017 --> disp_backlight 0
+   0.019 <-- disp_backlight 0
+   0.019 <-- OK
+   0.019 --> disp_backlight 1
+   0.021 <-- disp_backlight 1
+   0.021 <-- OK
+   0.021 --> disp_backlight 2
+   0.022 <-- disp_backlight 2
+   0.023 <-- ERR_ARGS
+РџСЂРѕРІРµСЂРєР° 4.3.1 РїСЂРѕС€Р»Р°
+
+
+======================================================================
+D:\Repositories\pico\es-student\431-display\scripts\display_link.py
+======================================================================
+
+"""РћР±РјРµРЅ СЃ РґРёСЃРїР»РµРµРј С‡РµСЂРµР· USB. РќСѓР¶РµРЅ pyserial."""
+
+import argparse
+from datetime import datetime
+from pathlib import Path
+import re
+import time
+
+import serial
+from serial.tools import list_ports
+
+
+def open_pico(requested=None):
+    boards = [port for port in list_ports.comports()
+              if (port.vid, port.pid) == (0x2E8A, 0x000A)
+              and (requested is None or port.device == requested)]
+    if len(boards) != 1:
+        raise ValueError("РџРѕРґРєР»СЋС‡РёС‚Рµ РѕРґРЅСѓ Pico РёР»Рё СѓРєР°Р¶РёС‚Рµ РµС‘ РїРѕСЂС‚ С‡РµСЂРµР· --port.")
+    return boards[0], serial.Serial(boards[0].device, timeout=0.1, write_timeout=1)
+
+
+def run_check(stage, check):
+    task = f"4.3.{stage}"
+    parser = argparse.ArgumentParser(description=f"РџСЂРѕРІРµСЂРєР° {task} РїРѕ USB. РќСѓР¶РµРЅ pyserial.")
+    parser.add_argument("--port", help="РџРѕСЂС‚ Pico")
+    args = parser.parse_args()
+    path = Path(__file__).with_name(f"device-4-3-{stage}.log")
+
+    try:
+        board, port = open_pico(args.port)
+        with port, path.open("w", encoding="utf-8") as log:
+            print(f"Р·Р°РґР°РЅРёРµ: {task}\nРїСЂРѕРµРєС‚: 431-display", file=log)
+            print(f"СѓСЃС‚СЂРѕР№СЃС‚РІРѕ: {board.vid:04x}:{board.pid:04x}", file=log)
+            print(f"СЃРµСЂРёР№РЅС‹Р№ РЅРѕРјРµСЂ: {board.serial_number}", file=log)
+            print(f"РїРѕСЂС‚: {board.device}", file=log)
+            print(f"РЅР°С‡Р°Р»Рѕ: {datetime.now().isoformat(timespec='seconds')}", file=log)
+            check(DisplayLink(port, log))
+            print(f"РџСЂРѕРІРµСЂРєР° {task} РїСЂРѕС€Р»Р°", file=log)
+    except (OSError, ValueError) as error:
+        parser.exit(1, f"{error}\n")
+    print(f"РџСЂРѕРІРµСЂРєР° {task} РїСЂРѕС€Р»Р°. Р–СѓСЂРЅР°Р» {path.name}")
+
+
+class DisplayLink:
+    def __init__(self, port, log=None):
+        self.port = port
+        self.log = log
+        self.started = time.monotonic()
+
+    def record(self, line):
+        if self.log is not None:
+            elapsed = time.monotonic() - self.started
+            print(f"{elapsed:8.3f} {line}", file=self.log)
+
+    def command(self, command, expected=r"OK"):
+        self.record(f"--> {command}")
+        self.port.write((command + "\n").encode("ascii"))
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            reply = self.port.readline().decode("ascii", "replace").rstrip("\r\n")
+            if reply:
+                self.record(f"<-- {reply}")
+            if reply.startswith(("OK", "ERR_", "error: ")):
+                match = re.fullmatch(expected, reply)
+                if match is None:
+                    raise ValueError(f"{command} в†’ {reply}. РћР¶РёРґР°Р»РѕСЃСЊ {expected}.")
+                return match
+        raise ValueError(f"РќРµС‚ РѕС‚РІРµС‚Р° РЅР° {command}.")
+
+    def size(self):
+        match = self.command("disp_size", r"OK ([1-9][0-9]*) ([1-9][0-9]*)")
+        return tuple(map(int, match.groups()))
+
+    def paint(self, data, width, height, canvas):
+        screen_w, screen_h = canvas
+        if not (0 < width <= screen_w and 0 < height <= screen_h
+                and len(data) == 3 * width * height):
+            raise ValueError("Р Р°Р·РјРµСЂ РґР°РЅРЅС‹С… RGB РёР»Рё РѕР±Р»Р°СЃС‚Рё РЅРµ СЃРѕРѕС‚РІРµС‚СЃС‚РІСѓРµС‚ СЌРєСЂР°РЅСѓ.")
+
+        x0, y0 = (screen_w - width) // 2, (screen_h - height) // 2
+        for offset in range(0, len(data), 3):
+            y, x = divmod(offset // 3, width)
+            color = data[offset:offset + 3].hex().upper()
+            self.command(f"disp_px {x0 + x} {y0 + y} 0x{color}")
+
+
+======================================================================
+D:\Repositories\pico\es-student\431-display\ui\ui.c
+======================================================================
+
+#include "ui/ui.h"
+
+#include <stddef.h>
+
+bool ui_bands(const display_mif_t *display)
+{
+    if (display == NULL)
+        return false;
+
+    uint16_t band = display->width / 3;
+
+    display->fill(display->context, 0, 0, band, display->height, 0xFF0000);
+    display->fill(display->context, band, 0, band, display->height, 0x00FF00);
+    display->fill(display->context, 2 * band, 0, display->width - 2 * band, display->height, 0x0000FF);
+
+    return true;
+}
+
+
+======================================================================
+D:\Repositories\pico\es-student\libs\api\CMakeLists.txt
+======================================================================
+
+add_library(api STATIC src/api.c)
+target_include_directories(api PUBLIC include)
+target_link_libraries(api PUBLIC stdio_text_protocol)
+
+
+======================================================================
+D:\Repositories\pico\es-student\libs\api\include\api\api.h
+======================================================================
+
+#pragma once
+
+#include "stdio-text-protocol/stdio-text-protocol.h"
+
+// РЅР°С…РѕРґРёС‚ РєРѕРјР°РЅРґСѓ РІ С‚Р°Р±Р»РёС†Рµ Рё РІС‹РїРѕР»РЅСЏРµС‚ РµС‘ РѕР±СЂР°Р±РѕС‚С‡РёРє
+void api_handle(const command_t *command);
+
+
+======================================================================
+D:\Repositories\pico\es-student\libs\api\include\api\api-commands.h
+======================================================================
+
+#pragma once
+
+#include <stdint.h>
+
+#include "stdio-text-protocol/stdio-text-protocol.h"
+
+// С‚РёРї РѕР±СЂР°Р±РѕС‚С‡РёРєР°: РєРѕРјР°РЅРґР° РїСЂРёС…РѕРґРёС‚ С†РµР»РёРєРѕРј
+typedef void (*api_callback_t)(const command_t *command);
+
+// СЃС‚СЂРѕРєР° С‚Р°Р±Р»РёС†С‹: РёРјСЏ, СЃРїСЂР°РІРєР° Рё РѕР±СЂР°Р±РѕС‚С‡РёРє
+typedef struct
+{
+    const char *name;
+    const char *help;
+    api_callback_t callback;
+} api_command_t;
+
+// С‚Р°Р±Р»РёС†Р° РѕРїСЂРµРґРµР»РµРЅР° РІ api-callbacks.c СЂСЏРґРѕРј СЃ РѕР±СЂР°Р±РѕС‚С‡РёРєР°РјРё;
+// РєРѕРЅСЃС‚Р°РЅС‚РЅР°СЏ, РїРѕСЌС‚РѕРјСѓ РѕС‚РєСЂС‹С‚СЊ РµС‘ С‡РµСЂРµР· extern РјРѕР¶РЅРѕ
+extern const api_command_t api_commands[];
+extern const uint32_t api_command_count;
+
+
+======================================================================
+D:\Repositories\pico\es-student\libs\api\src\api.c
+======================================================================
+
+#include "api/api.h"
+#include "api/api-commands.h"
+
+#include <stdio.h>
+#include <string.h>
+
+void api_handle(const command_t *command)
+{
+    // РєРѕРјР°РЅРґР° РїСЂРёРЅСЏС‚Р° РЅРµ С†РµР»РёРєРѕРј вЂ” РІС‹РїРѕР»РЅСЏС‚СЊ РЅРµР»СЊР·СЏ
+    if (command->truncated)
+    {
+        printf("error: command longer than 63 characters or 4 arguments\n");
+        return;
+    }
+
+    // help РІС‹РїРѕР»РЅСЏРµС‚ РјРµС…Р°РЅРёР·Рј: РїРµС‡Р°С‚Р°РµС‚ РєР°Р¶РґСѓСЋ РєРѕРјР°РЅРґСѓ С‚Р°Р±Р»РёС†С‹ СЃ РµС‘ СЃРїСЂР°РІРєРѕР№,
+    // РЅР°С‡РёРЅР°СЏ СЃ help
+    if (strcmp(command->name, "help") == 0)
+    {
+        for (uint32_t i = 0; i < api_command_count; i++)
+        {
+            printf("%-16s %s\n", api_commands[i].name, api_commands[i].help);
+        }
+
+        return;
+    }
+
+    // РёС‰РµРј РєРѕРјР°РЅРґСѓ РІ С‚Р°Р±Р»РёС†Рµ
+    for (uint32_t i = 0; i < api_command_count; i++)
+    {
+        if (strcmp(command->name, api_commands[i].name) == 0)
+        {
+            api_commands[i].callback(command);
+            return;
+        }
+    }
+
+    printf("error: unknown command '%s', try help\n", command->name);
+}
+
+
+======================================================================
+D:\Repositories\pico\es-student\libs\CMakeLists.txt
+======================================================================
+
+# РєР°Р¶РґР°СЏ Р±РёР±Р»РёРѕС‚РµРєР° РѕРїРёСЃС‹РІР°РµС‚ СЃРІРѕСЋ СЃР±РѕСЂРєСѓ СЃР°РјР°
+add_subdirectory(stdio-text-protocol)
+add_subdirectory(systime)
+add_subdirectory(profiling)
+add_subdirectory(device)
+add_subdirectory(logging)
+
+
+======================================================================
+D:\Repositories\pico\es-student\libs\display\CMakeLists.txt
+======================================================================
+
+add_library(display STATIC src/display.c)
+target_link_libraries(display PUBLIC mif)
+target_include_directories(display PUBLIC include)
+
+
+======================================================================
+D:\Repositories\pico\es-student\libs\display\FONT-LICENSE.txt
+======================================================================
+
+Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+https://scripts.sil.org/OFL
+
+
+-----------------------------------------------------------
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+-----------------------------------------------------------
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font creation
+efforts of academic and linguistic communities, and to provide a free and
+open framework in which fonts may be shared and improved in partnership
+with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded, 
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply
+to any document created using the fonts or their derivatives.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting -- in part or in whole -- any of the components of the
+Original Version, by changing formats or by porting the Font Software to a
+new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+in Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the corresponding
+Copyright Holder. This restriction only applies to the primary font name as
+presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created
+using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
+
+
+======================================================================
+D:\Repositories\pico\es-student\libs\display\include\display\display.h
+======================================================================
+
+#pragma once
+
+#include "mif/display-mif.h"
+
+bool display_contains(const display_mif_t *display, uint16_t x, uint16_t y, uint16_t width, uint16_t height);
+bool display_screen(const display_mif_t *display, display_mif_color_t color);
+
+
+======================================================================
+D:\Repositories\pico\es-student\libs\display\include\display\display-geometry.h
+======================================================================
+
+#pragma once
+
+#include "mif/display-mif.h"
+
+bool display_pixel(const display_mif_t *display, uint16_t x, uint16_t y, display_mif_color_t color);
+bool display_line(const display_mif_t *display, uint16_t x0, uint16_t y0,
+                  uint16_t x1, uint16_t y1, display_mif_color_t color);
+bool display_rect(const display_mif_t *display, uint16_t x, uint16_t y,
+                  uint16_t width, uint16_t height, display_mif_color_t color);
+bool display_frect(const display_mif_t *display, uint16_t x, uint16_t y,
+                   uint16_t width, uint16_t height, display_mif_color_t color);
+
+
+======================================================================
+D:\Repositories\pico\es-student\libs\display\include\display\display-text.h
+======================================================================
+
+#pragma once
+
+#include "mif/display-mif.h"
+
+#define DISPLAY_GLYPH_WIDTH 7
+#define DISPLAY_GLYPH_HEIGHT 13
+
+bool disp_text(const display_mif_t *display, uint16_t start_x, uint16_t y,
+               display_mif_color_t foreground, display_mif_color_t background,
+               const char *text);
+
+
+======================================================================
+D:\Repositories\pico\es-student\libs\display\src\ascii-font.inc
+======================================================================
+
+/* ASCII bitmap derived from JetBrains Mono in legacy-libs/ili9341-driver.
+ * The seven bits of each row are stored from left (bit 6) to right (bit 0).
+ * See FONT-LICENSE.txt. */
+static const uint8_t ascii_rows[95][DISPLAY_GLYPH_HEIGHT] = {
+    [32-32] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
+    [33-32] = {0x00, 0x00, 0x00, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x00, 0x60, 0x00, 0x00},
+    [34-32] = {0x00, 0x00, 0x00, 0x50, 0x50, 0x50, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
+    [35-32] = {0x00, 0x00, 0x00, 0x12, 0x14, 0x3E, 0x14, 0x24, 0x7E, 0x24, 0x28, 0x00, 0x00},
+    [36-32] = {0x00, 0x10, 0x10, 0x78, 0x54, 0x50, 0x38, 0x1C, 0x54, 0x5C, 0x30, 0x10, 0x00},
+    [37-32] = {0x00, 0x00, 0x00, 0x32, 0x52, 0x54, 0x38, 0x16, 0x1A, 0x2A, 0x46, 0x00, 0x00},
+    [38-32] = {0x00, 0x00, 0x00, 0x1C, 0x24, 0x10, 0x30, 0x4B, 0x44, 0x46, 0x3B, 0x00, 0x00},
+    [39-32] = {0x00, 0x00, 0x00, 0x40, 0x40, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
+    [40-32] = {0x00, 0x00, 0x10, 0x20, 0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x20, 0x10, 0x00},
+    [41-32] = {0x00, 0x00, 0x60, 0x10, 0x10, 0x08, 0x08, 0x08, 0x08, 0x10, 0x10, 0x60, 0x00},
+    [42-32] = {0x00, 0x00, 0x00, 0x00, 0x08, 0x4A, 0x3E, 0x18, 0x14, 0x24, 0x00, 0x00, 0x00},
+    [43-32] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x10, 0x7C, 0x10, 0x10, 0x00, 0x00, 0x00},
+    [44-32] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x20, 0x40},
+    [45-32] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x70, 0x00, 0x00, 0x00, 0x00, 0x00},
+    [46-32] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x60, 0x00, 0x00},
+    [47-32] = {0x00, 0x00, 0x04, 0x08, 0x08, 0x10, 0x10, 0x10, 0x20, 0x20, 0x40, 0x40, 0x00},
+    [48-32] = {0x00, 0x00, 0x00, 0x38, 0x44, 0x44, 0x54, 0x44, 0x44, 0x44, 0x38, 0x00, 0x00},
+    [49-32] = {0x00, 0x00, 0x00, 0x30, 0x50, 0x50, 0x10, 0x10, 0x10, 0x10, 0x7C, 0x00, 0x00},
+    [50-32] = {0x00, 0x00, 0x00, 0x38, 0x44, 0x04, 0x08, 0x18, 0x10, 0x20, 0x7C, 0x00, 0x00},
+    [51-32] = {0x00, 0x00, 0x00, 0x78, 0x08, 0x10, 0x38, 0x0C, 0x04, 0x4C, 0x38, 0x00, 0x00},
+    [52-32] = {0x00, 0x00, 0x00, 0x18, 0x10, 0x20, 0x48, 0x48, 0x78, 0x08, 0x08, 0x00, 0x00},
+    [53-32] = {0x00, 0x00, 0x00, 0x78, 0x40, 0x40, 0x78, 0x0C, 0x04, 0x44, 0x38, 0x00, 0x00},
+    [54-32] = {0x00, 0x00, 0x00, 0x10, 0x30, 0x20, 0x78, 0x44, 0x44, 0x44, 0x38, 0x00, 0x00},
+    [55-32] = {0x00, 0x00, 0x00, 0x7C, 0x44, 0x08, 0x08, 0x18, 0x10, 0x10, 0x20, 0x00, 0x00},
+    [56-32] = {0x00, 0x00, 0x00, 0x38, 0x44, 0x4C, 0x38, 0x44, 0x44, 0x44, 0x38, 0x00, 0x00},
+    [57-32] = {0x00, 0x00, 0x00, 0x38, 0x44, 0x44, 0x44, 0x38, 0x08, 0x10, 0x30, 0x00, 0x00},
+    [58-32] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x60, 0x20, 0x00, 0x00, 0x20, 0x60, 0x00, 0x00},
+    [59-32] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x60, 0x20, 0x00, 0x00, 0x00, 0x20, 0x20, 0x40},
+    [60-32] = {0x00, 0x00, 0x00, 0x00, 0x04, 0x08, 0x30, 0x40, 0x30, 0x0C, 0x00, 0x00, 0x00},
+    [61-32] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x7C, 0x00, 0x00, 0x7C, 0x00, 0x00, 0x00, 0x00},
+    [62-32] = {0x00, 0x00, 0x00, 0x00, 0x40, 0x60, 0x18, 0x04, 0x18, 0x60, 0x00, 0x00, 0x00},
+    [63-32] = {0x00, 0x00, 0x00, 0x70, 0x08, 0x08, 0x08, 0x30, 0x20, 0x00, 0x30, 0x00, 0x00},
+    [64-32] = {0x00, 0x00, 0x00, 0x1C, 0x22, 0x42, 0x4E, 0x4A, 0x4A, 0x4A, 0x4E, 0x20, 0x1C},
+    [65-32] = {0x00, 0x00, 0x00, 0x10, 0x30, 0x28, 0x28, 0x48, 0x78, 0x44, 0x44, 0x00, 0x00},
+    [66-32] = {0x00, 0x00, 0x00, 0x78, 0x44, 0x4C, 0x78, 0x44, 0x44, 0x44, 0x78, 0x00, 0x00},
+    [67-32] = {0x00, 0x00, 0x00, 0x38, 0x44, 0x40, 0x40, 0x40, 0x40, 0x44, 0x38, 0x00, 0x00},
+    [68-32] = {0x00, 0x00, 0x00, 0x78, 0x48, 0x44, 0x44, 0x44, 0x44, 0x48, 0x78, 0x00, 0x00},
+    [69-32] = {0x00, 0x00, 0x00, 0x7C, 0x40, 0x40, 0x78, 0x40, 0x40, 0x40, 0x7C, 0x00, 0x00},
+    [70-32] = {0x00, 0x00, 0x00, 0x7C, 0x40, 0x40, 0x40, 0x78, 0x40, 0x40, 0x40, 0x00, 0x00},
+    [71-32] = {0x00, 0x00, 0x00, 0x38, 0x44, 0x40, 0x40, 0x5C, 0x44, 0x44, 0x38, 0x00, 0x00},
+    [72-32] = {0x00, 0x00, 0x00, 0x44, 0x44, 0x44, 0x7C, 0x44, 0x44, 0x44, 0x44, 0x00, 0x00},
+    [73-32] = {0x00, 0x00, 0x00, 0x78, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x78, 0x00, 0x00},
+    [74-32] = {0x00, 0x00, 0x00, 0x04, 0x04, 0x04, 0x04, 0x04, 0x44, 0x24, 0x3C, 0x00, 0x00},
+    [75-32] = {0x00, 0x00, 0x00, 0x44, 0x48, 0x48, 0x70, 0x58, 0x48, 0x48, 0x44, 0x00, 0x00},
+    [76-32] = {0x00, 0x00, 0x00, 0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x7C, 0x00, 0x00},
+    [77-32] = {0x00, 0x00, 0x00, 0x4C, 0x6C, 0x74, 0x54, 0x44, 0x44, 0x44, 0x44, 0x00, 0x00},
+    [78-32] = {0x00, 0x00, 0x00, 0x44, 0x64, 0x64, 0x54, 0x54, 0x54, 0x4C, 0x4C, 0x00, 0x00},
+    [79-32] = {0x00, 0x00, 0x00, 0x38, 0x4C, 0x44, 0x44, 0x44, 0x44, 0x4C, 0x38, 0x00, 0x00},
+    [80-32] = {0x00, 0x00, 0x00, 0x78, 0x44, 0x44, 0x44, 0x78, 0x40, 0x40, 0x40, 0x00, 0x00},
+    [81-32] = {0x00, 0x00, 0x00, 0x38, 0x44, 0x44, 0x44, 0x44, 0x44, 0x44, 0x38, 0x08, 0x0C},
+    [82-32] = {0x00, 0x00, 0x00, 0x78, 0x44, 0x44, 0x44, 0x78, 0x48, 0x48, 0x44, 0x00, 0x00},
+    [83-32] = {0x00, 0x00, 0x00, 0x38, 0x4C, 0x40, 0x30, 0x08, 0x04, 0x44, 0x38, 0x00, 0x00},
+    [84-32] = {0x00, 0x00, 0x00, 0x7C, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x00, 0x00},
+    [85-32] = {0x00, 0x00, 0x00, 0x44, 0x44, 0x44, 0x44, 0x44, 0x44, 0x4C, 0x38, 0x00, 0x00},
+    [86-32] = {0x00, 0x00, 0x00, 0x44, 0x44, 0x48, 0x48, 0x28, 0x28, 0x30, 0x30, 0x00, 0x00},
+    [87-32] = {0x00, 0x00, 0x00, 0x4A, 0x4A, 0x5A, 0x3A, 0x36, 0x36, 0x36, 0x24, 0x00, 0x00},
+    [88-32] = {0x00, 0x00, 0x00, 0x22, 0x24, 0x14, 0x18, 0x18, 0x14, 0x24, 0x62, 0x00, 0x00},
+    [89-32] = {0x00, 0x00, 0x00, 0x62, 0x24, 0x14, 0x14, 0x08, 0x08, 0x08, 0x08, 0x00, 0x00},
+    [90-32] = {0x00, 0x00, 0x00, 0x7C, 0x08, 0x08, 0x10, 0x20, 0x20, 0x40, 0x7C, 0x00, 0x00},
+    [91-32] = {0x00, 0x00, 0x70, 0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x70, 0x00},
+    [92-32] = {0x00, 0x00, 0x40, 0x40, 0x20, 0x20, 0x10, 0x10, 0x10, 0x08, 0x08, 0x04, 0x00},
+    [93-32] = {0x00, 0x00, 0x60, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x60, 0x00},
+    [94-32] = {0x00, 0x00, 0x00, 0x10, 0x28, 0x28, 0x44, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
+    [95-32] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x7C, 0x00},
+    [96-32] = {0x00, 0x00, 0x40, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
+    [97-32] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x78, 0x04, 0x7C, 0x44, 0x4C, 0x74, 0x00, 0x00},
+    [98-32] = {0x00, 0x00, 0x00, 0x40, 0x40, 0x78, 0x44, 0x44, 0x44, 0x44, 0x78, 0x00, 0x00},
+    [99-32] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x38, 0x44, 0x40, 0x40, 0x44, 0x38, 0x00, 0x00},
+    [100-32] = {0x00, 0x00, 0x00, 0x04, 0x04, 0x34, 0x4C, 0x44, 0x44, 0x4C, 0x34, 0x00, 0x00},
+    [101-32] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x38, 0x44, 0x7C, 0x40, 0x44, 0x38, 0x00, 0x00},
+    [102-32] = {0x00, 0x00, 0x00, 0x1C, 0x20, 0x20, 0x7C, 0x20, 0x20, 0x20, 0x20, 0x00, 0x00},
+    [103-32] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x34, 0x4C, 0x44, 0x44, 0x4C, 0x34, 0x04, 0x38},
+    [104-32] = {0x00, 0x00, 0x00, 0x40, 0x40, 0x78, 0x4C, 0x44, 0x44, 0x44, 0x44, 0x00, 0x00},
+    [105-32] = {0x00, 0x00, 0x00, 0x10, 0x00, 0x70, 0x10, 0x10, 0x10, 0x10, 0x7C, 0x00, 0x00},
+    [106-32] = {0x00, 0x00, 0x00, 0x10, 0x00, 0x78, 0x08, 0x08, 0x08, 0x08, 0x08, 0x08, 0x70},
+    [107-32] = {0x00, 0x00, 0x00, 0x40, 0x40, 0x4C, 0x48, 0x70, 0x48, 0x48, 0x44, 0x00, 0x00},
+    [108-32] = {0x00, 0x00, 0x00, 0x70, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x0E, 0x00, 0x00},
+    [109-32] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x6C, 0x54, 0x54, 0x54, 0x54, 0x54, 0x00, 0x00},
+    [110-32] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x78, 0x4C, 0x44, 0x44, 0x44, 0x44, 0x00, 0x00},
+    [111-32] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x38, 0x44, 0x44, 0x44, 0x44, 0x38, 0x00, 0x00},
+    [112-32] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x78, 0x44, 0x44, 0x44, 0x44, 0x78, 0x40, 0x40},
+    [113-32] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x34, 0x4C, 0x44, 0x44, 0x4C, 0x34, 0x04, 0x04},
+    [114-32] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x78, 0x44, 0x44, 0x40, 0x40, 0x40, 0x00, 0x00},
+    [115-32] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x78, 0x44, 0x70, 0x0C, 0x44, 0x78, 0x00, 0x00},
+    [116-32] = {0x00, 0x00, 0x00, 0x20, 0x20, 0x7C, 0x20, 0x20, 0x20, 0x20, 0x1C, 0x00, 0x00},
+    [117-32] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x44, 0x44, 0x44, 0x44, 0x4C, 0x38, 0x00, 0x00},
+    [118-32] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x44, 0x48, 0x48, 0x28, 0x30, 0x30, 0x00, 0x00},
+    [119-32] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x4A, 0x2A, 0x3A, 0x36, 0x34, 0x34, 0x00, 0x00},
+    [120-32] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x4C, 0x28, 0x30, 0x30, 0x28, 0x44, 0x00, 0x00},
+    [121-32] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x44, 0x48, 0x28, 0x28, 0x30, 0x10, 0x10, 0x20},
+    [122-32] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x78, 0x08, 0x10, 0x20, 0x60, 0x7C, 0x00, 0x00},
+    [123-32] = {0x00, 0x00, 0x1C, 0x10, 0x10, 0x10, 0x60, 0x10, 0x10, 0x10, 0x10, 0x0C, 0x00},
+    [124-32] = {0x00, 0x00, 0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x00},
+    [125-32] = {0x00, 0x00, 0x60, 0x10, 0x20, 0x20, 0x1C, 0x20, 0x20, 0x10, 0x10, 0x60, 0x00},
+    [126-32] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x64, 0x5C, 0x00, 0x00, 0x00, 0x00, 0x00},
+};
+
+
+======================================================================
+D:\Repositories\pico\es-student\libs\display\src\cyrillic-font.inc
+======================================================================
+
+static const uint8_t cyrillic_rows[66][DISPLAY_GLYPH_HEIGHT] = {
+    {0x00, 0x00, 0x00, 0x10, 0x30, 0x28, 0x28, 0x48, 0x78, 0x44, 0x44, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x7C, 0x40, 0x40, 0x78, 0x44, 0x44, 0x44, 0x78, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x78, 0x44, 0x4C, 0x78, 0x44, 0x44, 0x44, 0x78, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x7C, 0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x3E, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x7E, 0x42, 0x00},
+    {0x00, 0x00, 0x00, 0x7C, 0x40, 0x40, 0x78, 0x40, 0x40, 0x40, 0x7C, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x4A, 0x2A, 0x2C, 0x1C, 0x2C, 0x2A, 0x2A, 0x4B, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x38, 0x44, 0x08, 0x38, 0x04, 0x04, 0x44, 0x38, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x4C, 0x4C, 0x54, 0x54, 0x54, 0x64, 0x64, 0x44, 0x00, 0x00},
+    {0x00, 0x24, 0x38, 0x4C, 0x4C, 0x54, 0x54, 0x54, 0x64, 0x64, 0x44, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x44, 0x48, 0x48, 0x70, 0x58, 0x48, 0x48, 0x44, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x3E, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x62, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x4C, 0x6C, 0x74, 0x54, 0x44, 0x44, 0x44, 0x44, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x44, 0x44, 0x44, 0x7C, 0x44, 0x44, 0x44, 0x44, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x38, 0x4C, 0x44, 0x44, 0x44, 0x44, 0x4C, 0x38, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x7C, 0x44, 0x44, 0x44, 0x44, 0x44, 0x44, 0x44, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x78, 0x44, 0x44, 0x44, 0x78, 0x40, 0x40, 0x40, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x38, 0x44, 0x40, 0x40, 0x40, 0x40, 0x44, 0x38, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x7C, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x44, 0x4C, 0x28, 0x28, 0x30, 0x10, 0x10, 0x20, 0x00, 0x00},
+    {0x00, 0x00, 0x08, 0x3C, 0x2A, 0x4A, 0x4A, 0x4A, 0x2A, 0x3C, 0x08, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x22, 0x24, 0x14, 0x18, 0x18, 0x14, 0x24, 0x62, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x48, 0x48, 0x48, 0x48, 0x48, 0x48, 0x48, 0x7C, 0x04, 0x04},
+    {0x00, 0x00, 0x00, 0x44, 0x44, 0x44, 0x44, 0x3C, 0x04, 0x04, 0x04, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x54, 0x54, 0x54, 0x54, 0x54, 0x54, 0x54, 0x7C, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x54, 0x54, 0x54, 0x54, 0x54, 0x54, 0x54, 0x7E, 0x02, 0x02},
+    {0x00, 0x00, 0x00, 0x60, 0x20, 0x20, 0x3C, 0x22, 0x22, 0x22, 0x3C, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x44, 0x44, 0x44, 0x74, 0x54, 0x54, 0x54, 0x74, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x40, 0x40, 0x40, 0x78, 0x44, 0x44, 0x44, 0x78, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x38, 0x4C, 0x04, 0x3C, 0x04, 0x04, 0x4C, 0x38, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x5C, 0x54, 0x54, 0x64, 0x54, 0x54, 0x54, 0x5C, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x3C, 0x44, 0x44, 0x44, 0x3C, 0x24, 0x64, 0x44, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x78, 0x04, 0x7C, 0x44, 0x4C, 0x74, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x38, 0x40, 0x78, 0x4C, 0x44, 0x44, 0x4C, 0x38, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x78, 0x44, 0x78, 0x44, 0x44, 0x78, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x7C, 0x40, 0x40, 0x40, 0x40, 0x40, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x3C, 0x24, 0x24, 0x24, 0x24, 0x7E, 0x42, 0x00},
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x38, 0x44, 0x7C, 0x40, 0x44, 0x38, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x4A, 0x2A, 0x1C, 0x2C, 0x2A, 0x4A, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x78, 0x04, 0x38, 0x04, 0x44, 0x78, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x4C, 0x4C, 0x54, 0x54, 0x64, 0x64, 0x00, 0x00},
+    {0x00, 0x00, 0x24, 0x18, 0x00, 0x4C, 0x4C, 0x54, 0x54, 0x64, 0x64, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x44, 0x48, 0x70, 0x48, 0x48, 0x44, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x3E, 0x22, 0x22, 0x22, 0x22, 0x62, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x4C, 0x6C, 0x74, 0x54, 0x44, 0x44, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x44, 0x44, 0x7C, 0x44, 0x44, 0x44, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x38, 0x44, 0x44, 0x44, 0x44, 0x38, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x7C, 0x44, 0x44, 0x44, 0x44, 0x44, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x78, 0x44, 0x44, 0x44, 0x44, 0x78, 0x40, 0x40},
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x38, 0x44, 0x40, 0x40, 0x44, 0x38, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x7C, 0x10, 0x10, 0x10, 0x10, 0x10, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x44, 0x48, 0x28, 0x28, 0x30, 0x10, 0x10, 0x20},
+    {0x00, 0x00, 0x00, 0x10, 0x10, 0x78, 0x54, 0x54, 0x54, 0x54, 0x78, 0x10, 0x10},
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x4C, 0x28, 0x30, 0x30, 0x28, 0x44, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x48, 0x48, 0x48, 0x48, 0x48, 0x7C, 0x04, 0x04},
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x44, 0x44, 0x44, 0x7C, 0x04, 0x04, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x54, 0x54, 0x54, 0x54, 0x54, 0x7C, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x54, 0x54, 0x54, 0x54, 0x54, 0x7E, 0x02, 0x02},
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x70, 0x10, 0x1E, 0x12, 0x12, 0x1E, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x44, 0x44, 0x74, 0x54, 0x54, 0x74, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0x40, 0x78, 0x44, 0x44, 0x78, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x78, 0x44, 0x1C, 0x04, 0x4C, 0x38, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x5C, 0x54, 0x64, 0x54, 0x54, 0x5C, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x7C, 0x44, 0x44, 0x3C, 0x24, 0x44, 0x00, 0x00},
+    {0x00, 0x28, 0x00, 0x7C, 0x40, 0x40, 0x78, 0x40, 0x40, 0x40, 0x7C, 0x00, 0x00},
+    {0x00, 0x00, 0x00, 0x28, 0x00, 0x38, 0x44, 0x7C, 0x40, 0x44, 0x38, 0x00, 0x00},
+};
+
+
+======================================================================
+D:\Repositories\pico\es-student\libs\display\src\display.c
+======================================================================
+
+#include "display/display.h"
+
+bool display_contains(const display_mif_t *display, uint16_t x, uint16_t y, uint16_t width, uint16_t height)
+{
+    return width != 0 && height != 0 &&
+           (uint32_t)x + width <= display->width &&
+           (uint32_t)y + height <= display->height;
+}
+
+bool display_screen(const display_mif_t *display, display_mif_color_t color)
+{
+    return display->fill(display->context, 0, 0, display->width, display->height, color);
+}
+
+
+======================================================================
+D:\Repositories\pico\es-student\libs\display\src\display-text.c
+======================================================================
+
+#include "display/display-text.h"
+
+#include "display/display.h"
+
+#include <stddef.h>
+
+#include "ascii-font.inc"
+#include "cyrillic-font.inc"
+
+static const uint8_t *next_glyph(const unsigned char **text)
+{
+    const unsigned char *cursor = *text;
+    unsigned char first = cursor[0];
+    if (first >= ' ' && first <= '~')
+    {
+        *text = cursor + 1;
+        return ascii_rows[first - ' '];
+    }
+
+    if (first != 0xD0 && first != 0xD1)
+        return NULL;
+
+    unsigned char second = cursor[1];
+    if ((second & 0xC0u) != 0x80u)
+        return NULL;
+
+    uint16_t code = (uint16_t)(((first & 0x1Fu) << 6) | (second & 0x3Fu));
+    *text = cursor + 2;
+    if (code >= 0x0410 && code <= 0x044F)
+        return cyrillic_rows[code - 0x0410];
+    if (code == 0x0401)
+        return cyrillic_rows[64];
+    if (code == 0x0451)
+        return cyrillic_rows[65];
+    return NULL;
+}
+
+static bool write_glyph(const display_mif_t *display, uint16_t x, uint16_t y,
+                        const uint8_t *rows, display_mif_color_t foreground,
+                        display_mif_color_t background)
+{
+    display_mif_color_t pixels[DISPLAY_GLYPH_WIDTH * DISPLAY_GLYPH_HEIGHT];
+    for (size_t row = 0; row < DISPLAY_GLYPH_HEIGHT; ++row)
+    {
+        uint8_t bits = rows[row];
+        for (size_t col = 0; col < DISPLAY_GLYPH_WIDTH; ++col)
+        {
+            uint8_t mask = (uint8_t)(1u << (DISPLAY_GLYPH_WIDTH - 1 - col));
+            pixels[row * DISPLAY_GLYPH_WIDTH + col] = (bits & mask) ? foreground : background;
+        }
+    }
+    return display->write(display->context, x, y, DISPLAY_GLYPH_WIDTH, DISPLAY_GLYPH_HEIGHT, pixels);
+}
+
+bool disp_text(const display_mif_t *display, uint16_t start_x, uint16_t y,
+               display_mif_color_t foreground, display_mif_color_t background,
+               const char *text)
+{
+    if (text == NULL || *text == '\0')
+        return false;
+    if (!display_contains(display, start_x, y, DISPLAY_GLYPH_WIDTH, DISPLAY_GLYPH_HEIGHT))
+        return false;
+
+    size_t columns = (display->width - start_x) / DISPLAY_GLYPH_WIDTH;
+    size_t rows = (display->height - y) / DISPLAY_GLYPH_HEIGHT;
+    size_t capacity = columns * rows;
+    const unsigned char *cursor = (const unsigned char *)text;
+    const unsigned char *end = cursor;
+    size_t count = 0;
+    while (count < capacity && *end != '\0')
+    {
+        if (next_glyph(&end) == NULL)
+            return false;
+        ++count;
+    }
+
+    uint16_t x = start_x;
+    for (size_t i = 0; i < count; ++i)
+    {
+        if ((uint32_t)x + DISPLAY_GLYPH_WIDTH > display->width)
+        {
+            x = start_x;
+            y += DISPLAY_GLYPH_HEIGHT;
+        }
+        const uint8_t *glyph = next_glyph(&cursor);
+        if (!write_glyph(display, x, y, glyph, foreground, background))
+            return false;
+        x += DISPLAY_GLYPH_WIDTH;
+    }
+    return *end == '\0';
+}
+
+
+======================================================================
+D:\Repositories\pico\es-student\libs\ili9341\CMakeLists.txt
+======================================================================
+
+add_library(ili9341_bus STATIC src/ili9341-bus.c)
+target_link_libraries(ili9341_bus PUBLIC pif)
+target_include_directories(ili9341_bus PUBLIC include)
+
+add_library(ili9341 STATIC src/ili9341-driver.c)
+target_link_libraries(ili9341 PUBLIC ili9341_bus mif)
+target_include_directories(ili9341 PUBLIC include)
+
+
+======================================================================
+D:\Repositories\pico\es-student\libs\ili9341\include\ili9341\ili9341-bus.h
+======================================================================
+
+#pragma once
+
+#include "pif/gpio-pif.h"
+#include "pif/spi-pif.h"
+
+typedef struct
+{
+    spi_pif_t *spi;
+    gpio_pif_t *cs;
+    gpio_pif_t *dc;
+} ili9341_bus_t;
+
+bool ili9341_bus_write_command(const ili9341_bus_t *bus, uint8_t command, const uint8_t *data, size_t size);
+bool ili9341_bus_read_command(const ili9341_bus_t *bus, uint8_t command, uint8_t *buffer, size_t length);
+bool ili9341_bus_begin_write(const ili9341_bus_t *bus, uint8_t command);
+bool ili9341_bus_write_data(const ili9341_bus_t *bus, const uint8_t *data, size_t size);
+void ili9341_bus_end(const ili9341_bus_t *bus);
+
+
+======================================================================
+D:\Repositories\pico\es-student\libs\ili9341\include\ili9341\ili9341-driver.h
+======================================================================
+
+#pragma once
+
+#include "ili9341/ili9341-bus.h"
+
+#include "pif/time-pif.h"
+#include "mif/display-mif.h"
+
+#define ILI9341_WIDTH 240
+#define ILI9341_HEIGHT 320
+
+typedef struct
+{
+    ili9341_bus_t bus;
+
+    gpio_pif_t *reset;
+    gpio_pif_t *backlight;
+    time_pif_t *time;
+} ili9341_driver_t;
+
+void ili9341_init(ili9341_driver_t *driver, display_mif_t *display,
+                  spi_pif_t *spi, gpio_pif_t *cs, gpio_pif_t *dc,
+                  gpio_pif_t *reset, gpio_pif_t *backlight, time_pif_t *time);
+bool ili9341_start(const ili9341_driver_t *driver);
+
+bool ili9341_read_id(const ili9341_driver_t *driver, uint16_t *id);
+bool ili9341_bus_test(const ili9341_driver_t *driver);
+
+void ili9341_set_backlight(const ili9341_driver_t *driver, bool enabled);
+bool ili9341_write_command(const ili9341_driver_t *driver, uint8_t command, const uint8_t *data, size_t size);
+bool ili9341_read_command(const ili9341_driver_t *driver, uint8_t command, uint8_t *buffer, size_t length);
+
+bool ili9341_display_write(void *context, uint16_t x, uint16_t y, uint16_t width, uint16_t height,
+                           const uint32_t *pixels);
+bool ili9341_display_fill(void *context, uint16_t x, uint16_t y, uint16_t width, uint16_t height,
+                          uint32_t color);
+
+
+======================================================================
+D:\Repositories\pico\es-student\libs\ili9341\src\ili9341-bus.c
+======================================================================
+
+#include "ili9341/ili9341-bus.h"
+
+// CS РЅРёР·РєРёР№ вЂ” РєРѕРЅС‚СЂРѕР»Р»РµСЂ СЃР»СѓС€Р°РµС‚ С€РёРЅСѓ; D/C РЅРёР·РєРёР№ вЂ” РїРµСЂРµРґР°С‘С‚СЃСЏ РєРѕРјР°РЅРґР°.
+// CS РѕСЃС‚Р°С‘С‚СЃСЏ РЅРёР·РєРёРј: С‚СЂР°РЅР·Р°РєС†РёСЋ Р·Р°РІРµСЂС€Р°РµС‚ РІС‹Р·РѕРІ ili9341_bus_end.
+static bool begin_command(const ili9341_bus_t *bus, uint8_t command)
+{
+    bus->cs->set(bus->cs->context, false);
+    bus->dc->set(bus->dc->context, false);
+
+    return bus->spi->write(bus->spi->context, &command, 1) == 1;
+}
+
+// С„Р°Р·Р° РґР°РЅРЅС‹С…: РєРѕРјР°РЅРґР° РѕС‚РїСЂР°РІР»РµРЅР°, D/C РїРѕРґРЅСЏС‚, CS РѕСЃС‚Р°С‘С‚СЃСЏ Р°РєС‚РёРІРЅС‹Рј
+bool ili9341_bus_begin_write(const ili9341_bus_t *bus, uint8_t command)
+{
+    if (!begin_command(bus, command))
+    {
+        ili9341_bus_end(bus);
+        return false;
+    }
+
+    bus->dc->set(bus->dc->context, true);
+    return true;
+}
+
+bool ili9341_bus_write_data(const ili9341_bus_t *bus,
+                            const uint8_t *data, size_t size)
+{
+    // СѓСЃРїРµС… вЂ” С‚РѕР»СЊРєРѕ РµСЃР»Рё РІСЃРµ Р±Р°Р№С‚С‹ СЂРµР°Р»СЊРЅРѕ РїРµСЂРµРґР°РЅС‹
+    return bus->spi->write(bus->spi->context, data, size) == size;
+}
+
+void ili9341_bus_end(const ili9341_bus_t *bus)
+{
+    bus->cs->set(bus->cs->context, true);
+}
+
+bool ili9341_bus_write_command(const ili9341_bus_t *bus, uint8_t command,
+                               const uint8_t *data, size_t size)
+{
+    // РєРѕСЂРѕС‚РєР°СЏ Р·Р°РїРёСЃСЊ Р±РµР· РґР°РЅРЅС‹С…: РєРѕРјР°РЅРґР° РѕС‚РїСЂР°РІР»РµРЅР° вЂ” С‚СЂР°РЅР·Р°РєС†РёСЏ Р·Р°РєСЂС‹С‚Р°
+    if (size == 0)
+    {
+        bool sent = begin_command(bus, command);
+        ili9341_bus_end(bus);
+        return sent;
+    }
+
+    if (!ili9341_bus_begin_write(bus, command))
+    {
+        return false;
+    }
+
+    bool sent = ili9341_bus_write_data(bus, data, size);
+
+    ili9341_bus_end(bus);
+    return sent;
+}
+
+bool ili9341_bus_read_command(const ili9341_bus_t *bus, uint8_t command,
+                              uint8_t *buffer, size_t length)
+{
+    if (!begin_command(bus, command))
+    {
+        ili9341_bus_end(bus);
+        return false;
+    }
+
+    // РїСЂРё С‡С‚РµРЅРёРё D/C РїРѕРґРЅСЏС‚: СЃР»РµРґСѓСЋС‰РёРµ Р±Р°Р№С‚С‹ С€РёРЅС‹ вЂ” РґР°РЅРЅС‹Рµ
+    bus->dc->set(bus->dc->context, true);
+
+    // CS РѕСЃС‚Р°С‘С‚СЃСЏ Р°РєС‚РёРІРЅС‹Рј РјРµР¶РґСѓ РєРѕРјР°РЅРґРѕР№ Рё С‡С‚РµРЅРёРµРј
+    size_t got = bus->spi->read(bus->spi->context, buffer, length);
+
+    ili9341_bus_end(bus);
+
+    return got == length;
+}
+
+
+======================================================================
+D:\Repositories\pico\es-student\libs\ili9341\src\ili9341-driver.c
+======================================================================
+
+#include "ili9341/ili9341-driver.h"
+
+// РєРѕРґС‹ РєРѕРјР°РЅРґ ILI9341 РёР· РґР°С‚Р°С€РёС‚Р°
+enum {
+    CMD_MADCTL = 0x36,   // Memory Access Control, Р·Р°РїРёСЃСЊ
+    CMD_RDMADCTL = 0x0B, // С‡С‚РµРЅРёРµ СЂРµРіРёСЃС‚СЂР° РѕСЂРёРµРЅС‚Р°С†РёРё
+    CMD_RDID4 = 0xD3,    // С„РёРєС‚РёРІРЅС‹Р№ РїР°СЂР°РјРµС‚СЂ, РІРµСЂСЃРёСЏ Рё РґРІР° Р±Р°Р№С‚Р° РјРѕРґРµР»Рё
+
+    RESET_PULSE_MS = 1,    // РґР°С‚Р°С€РёС‚ С‚СЂРµР±СѓРµС‚ РЅРµ РјРµРЅРµРµ 10 РјРєСЃ
+    RESET_STARTUP_MS = 120 // РІСЂРµРјСЏ РІС‹С…РѕРґР° РёР· СЃР±СЂРѕСЃР° РїРѕ РґР°С‚Р°С€РёС‚Сѓ
+};
+
+void ili9341_init(ili9341_driver_t *driver, display_mif_t *display,
+                  spi_pif_t *spi, gpio_pif_t *cs, gpio_pif_t *dc,
+                  gpio_pif_t *reset, gpio_pif_t *backlight, time_pif_t *time)
+{
+    driver->bus.spi = spi;
+    driver->bus.cs = cs;
+    driver->bus.dc = dc;
+    driver->reset = reset;
+    driver->backlight = backlight;
+    driver->time = time;
+
+    // СЂР°Р·РјРµСЂС‹ СЌРєСЂР°РЅР° Рё РѕРїРµСЂР°С†РёРё write/fill РЅР°Р·РЅР°С‡Р°СЋС‚СЃСЏ РІ Рї4.3.2
+    display->context = driver;
+}
+
+// Р°РїРїР°СЂР°С‚РЅС‹Р№ СЃР±СЂРѕСЃ: СѓРґРµСЂР¶РёРІР°РµРј RESET РЅР° РЅРёР·РєРѕРј СѓСЂРѕРІРЅРµ, РїРѕРґРЅРёРјР°РµРј
+// Рё Р¶РґС‘Рј Р·Р°РїСѓСЃРєР° РєРѕРЅС‚СЂРѕР»Р»РµСЂР°
+bool ili9341_start(const ili9341_driver_t *driver)
+{
+    driver->reset->set(driver->reset->context, false);
+    driver->time->delay_ms(driver->time->context, RESET_PULSE_MS);
+    driver->reset->set(driver->reset->context, true);
+    driver->time->delay_ms(driver->time->context, RESET_STARTUP_MS);
+    return true;
+}
+
+bool ili9341_write_command(const ili9341_driver_t *driver, uint8_t command,
+                           const uint8_t *data, size_t size)
+{
+    return ili9341_bus_write_command(&driver->bus, command, data, size);
+}
+
+bool ili9341_read_command(const ili9341_driver_t *driver, uint8_t command,
+                          uint8_t *buffer, size_t length)
+{
+    return ili9341_bus_read_command(&driver->bus, command, buffer, length);
+}
+
+// RDID4 РІРѕР·РІСЂР°С‰Р°РµС‚ С‡РµС‚С‹СЂРµ Р±Р°Р№С‚Р°: [0] С„РёРєС‚РёРІРЅС‹Р№, [1] РІРµСЂСЃРёСЏ,
+// [2] Рё [3] вЂ” СЃС‚Р°СЂС€РёР№ Рё РјР»Р°РґС€РёР№ Р±Р°Р№С‚С‹ РјРѕРґРµР»Рё
+bool ili9341_read_id(const ili9341_driver_t *driver, uint16_t *id)
+{
+    uint8_t reply[4];
+
+    if (!ili9341_read_command(driver, CMD_RDID4, reply, sizeof reply))
+        return false;
+
+    uint16_t model = (uint16_t)reply[2] << 8 | reply[3];
+
+    if (model == 0x0000 || model == 0xFFFF)
+        return false;
+
+    *id = model;
+    return true;
+}
+
+// РїСЂРѕРІРµСЂРєР° С€РёРЅС‹ РЅР° СЂРµРіРёСЃС‚СЂРµ РѕСЂРёРµРЅС‚Р°С†РёРё MADCTL: РґРІР° С€Р°Р±Р»РѕРЅР°
+// Р·Р°РїРёСЃС‹РІР°СЋС‚СЃСЏ Рё С‡РёС‚Р°СЋС‚СЃСЏ РѕР±СЂР°С‚РЅРѕ, Р·Р°С‚РµРј РІРѕСЃСЃС‚Р°РЅР°РІР»РёРІР°РµС‚СЃСЏ РёСЃС…РѕРґРЅРѕРµ Р·РЅР°С‡РµРЅРёРµ
+bool ili9341_bus_test(const ili9341_driver_t *driver)
+{
+    uint8_t original;
+    if (!ili9341_read_command(driver, CMD_RDMADCTL, &original, 1))
+        return false;
+
+    static const uint8_t patterns[2] = {0x48, 0xA8};
+
+    bool ok = true;
+    for (size_t i = 0; i < sizeof patterns; i++)
+    {
+        if (!ili9341_write_command(driver, CMD_MADCTL, &patterns[i], 1))
+        {
+            ok = false;
+            break;
+        }
+
+        uint8_t got;
+        if (!ili9341_read_command(driver, CMD_RDMADCTL, &got, 1) ||
+            got != patterns[i])
+        {
+            ok = false;
+            break;
+        }
+    }
+
+    // РёСЃС…РѕРґРЅРѕРµ Р·РЅР°С‡РµРЅРёРµ РІРѕР·РІСЂР°С‰Р°РµРј РґР°Р¶Рµ РїСЂРё РѕС€РёР±РєРµ С€Р°Р±Р»РѕРЅРѕРІ
+    uint8_t restored = 0;
+    bool restored_ok =
+        ili9341_write_command(driver, CMD_MADCTL, &original, 1) &&
+        ili9341_read_command(driver, CMD_RDMADCTL, &restored, 1) &&
+        restored == original;
+
+    return ok && restored_ok;
+}
+
+// РїРѕРґСЃРІРµС‚РєР° вЂ” РѕРґРёРЅ РІС‹Р·РѕРІ РѕРїРµСЂР°С†РёРё РїР»Р°С‚С„РѕСЂРјС‹
+void ili9341_set_backlight(const ili9341_driver_t *driver, bool enabled)
+{
+    driver->backlight->set(driver->backlight->context, enabled);
+}
+
+
+======================================================================
+D:\Repositories\pico\es-student\libs\interfaces\CMakeLists.txt
+======================================================================
+
+add_library(pif INTERFACE)
+target_include_directories(pif INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}")
+
+add_library(mif INTERFACE)
+target_include_directories(mif INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}")
+
+
+======================================================================
+D:\Repositories\pico\es-student\libs\interfaces\mif\display-mif.h
+======================================================================
+
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+typedef uint32_t display_mif_color_t;
+
+typedef bool (*display_mif_write_t)(void *context, uint16_t x, uint16_t y,
+                                    uint16_t width, uint16_t height,
+                                    const display_mif_color_t *pixels);
+
+typedef bool (*display_mif_fill_t)(void *context, uint16_t x, uint16_t y,
+                                   uint16_t width, uint16_t height,
+                                   display_mif_color_t color);
+
+typedef struct
+{
+    void *context;
+    uint16_t width;
+    uint16_t height;
+    display_mif_write_t write;
+    display_mif_fill_t fill;
+} display_mif_t;
+
+
+======================================================================
+D:\Repositories\pico\es-student\libs\interfaces\pif\gpio-pif.h
+======================================================================
+
+#pragma once
+
+#include <stdbool.h>
+
+typedef void (*gpio_pif_set_t)(void *context, bool value);
+typedef bool (*gpio_pif_get_t)(void *context);
+
+typedef struct
+{
+    void *context;
+    gpio_pif_set_t set;
+    gpio_pif_get_t get;
+} gpio_pif_t;
+
+
+======================================================================
+D:\Repositories\pico\es-student\libs\interfaces\pif\spi-pif.h
+======================================================================
+
+#pragma once
+
+#include <stdint.h>
+#include <stddef.h>
+#include <stdbool.h>
+
+typedef size_t (*spi_pif_write_t)(void *context, const uint8_t *data, size_t size);
+typedef size_t (*spi_pif_read_t)(void *context, uint8_t *buffer, size_t length);
+
+typedef struct
+{
+    void *context;
+    spi_pif_read_t read;
+    spi_pif_write_t write;
+} spi_pif_t;
+
+
+======================================================================
+D:\Repositories\pico\es-student\libs\interfaces\pif\time-pif.h
+======================================================================
+
+#pragma once
+
+#include <stdint.h>
+
+typedef void (*time_pif_delay_ms_t)(void *context, uint32_t ms);
+typedef uint64_t (*time_pif_now_ms_t)(void *context);
+
+typedef struct
+{
+    void *context;
+    time_pif_delay_ms_t delay_ms;
+    time_pif_now_ms_t now_ms;
+} time_pif_t;
+
+
+======================================================================
+D:\Repositories\pico\es-student\libs\stdio-text-protocol\CMakeLists.txt
+======================================================================
+
+add_library(stdio_text_protocol STATIC
+    src/stdio-text-protocol.c
+)
+
+target_include_directories(stdio_text_protocol PUBLIC
+    include
+)
+
+# РїСЂРѕС‚РѕРєРѕР»Сѓ РЅСѓР¶РµРЅ СЃС‚Р°РЅРґР°СЂС‚РЅС‹Р№ РІРІРѕРґ-РІС‹РІРѕРґ SDK С†РµР»РёРєРѕРј:
+# pico_stdio Р±РµР· pico_stdlib РЅРµ СЃРѕР±РёСЂР°РµС‚СЃСЏ
+target_link_libraries(stdio_text_protocol PRIVATE
+    pico_stdlib
+)
+
+
+======================================================================
+D:\Repositories\pico\es-student\libs\stdio-text-protocol\include\stdio-text-protocol\stdio-text-protocol.h
+======================================================================
+
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#define STDIO_TEXT_PROTOCOL_LINE_SIZE 64
+#define STDIO_TEXT_PROTOCOL_MAX_ARGS 4
+
+// РєРѕРјР°РЅРґР°, РїСЂРёРЅСЏС‚Р°СЏ РёР· РѕРґРЅРѕР№ СЃС‚СЂРѕРєРё
+typedef struct
+{
+    const char *name;
+    uint32_t argc;
+    const char *argv[STDIO_TEXT_PROTOCOL_MAX_ARGS];
+
+    // С‚РµРєСЃС‚ РїРѕСЃР»Рµ С‡РµС‚РІС‘СЂС‚РѕРіРѕ Р°СЂРіСѓРјРµРЅС‚Р°, NULL РµСЃР»Рё РµРіРѕ РЅРµС‚;
+    // Р¶РёРІС‘С‚ РґРѕ СЃР»РµРґСѓСЋС‰РµРіРѕ РІС‹Р·РѕРІР°, РєР°Рє Рё РІСЃСЏ РєРѕРјР°РЅРґР°
+    const char *tail;
+
+    // СЃС‚СЂРѕРєР° РґР»РёРЅРЅРµРµ Р±СѓС„РµСЂР° РёР»Рё Р°СЂРіСѓРјРµРЅС‚РѕРІ Р±РѕР»СЊС€Рµ, С‡РµРј РїРѕРјРµС‰Р°РµС‚СЃСЏ:
+    // РєРѕРјР°РЅРґР° РїСЂРёРЅСЏС‚Р° РЅРµ С†РµР»РёРєРѕРј, РІС‹РїРѕР»РЅСЏС‚СЊ РµС‘ РЅРµР»СЊР·СЏ
+    bool truncated;
+} command_t;
+
+void stdio_text_protocol_init(void);
+
+// Р§РёС‚Р°РµС‚ РѕРґРёРЅ СЃРёРјРІРѕР», РЅРµ РѕР¶РёРґР°СЏ РµРіРѕ. РљРѕРіРґР° СЃС‚СЂРѕРєР° Р·Р°РєРѕРЅС‡РµРЅР°, РІРѕР·РІСЂР°С‰Р°РµС‚
+// РєРѕРјР°РЅРґСѓ, РёРЅР°С‡Рµ NULL. РљРѕРјР°РЅРґР° РґРµР№СЃС‚РІРёС‚РµР»СЊРЅР° РґРѕ СЃР»РµРґСѓСЋС‰РµРіРѕ РІС‹Р·РѕРІР°.
+const command_t *stdio_text_protocol_handle(void);
+
+// РєР°Рє handle(), РЅРѕ РѕСЃС‚Р°С‚РѕРє СЃС‚СЂРѕРєРё РїРѕСЃР»Рµ С‡РµС‚РІС‘СЂС‚РѕРіРѕ Р°СЂРіСѓРјРµРЅС‚Р°
+// СЃРѕС…СЂР°РЅСЏРµС‚СЃСЏ РІ command.tail
+const command_t *stdio_text_protocol_handle_with_tail(void);
+
+
+======================================================================
+D:\Repositories\pico\es-student\libs\stdio-text-protocol\src\stdio-text-protocol.c
+======================================================================
+
+#include <stdio.h>
+#include "stdio-text-protocol/stdio-text-protocol.h"
+
+#include "pico/stdlib.h"
+
+// Р±СѓС„РµСЂ РЅР° 64 Р±Р°Р№С‚Р°: 63 СЃРёРјРІРѕР»Р° СЃС‚СЂРѕРєРё Рё РЅСѓР»РµРІРѕР№ РІ РєРѕРЅС†Рµ
+static char line[STDIO_TEXT_PROTOCOL_LINE_SIZE];
+
+// СЃРєРѕР»СЊРєРѕ СЃРёРјРІРѕР»РѕРІ СѓР¶Рµ РІ Р±СѓС„РµСЂРµ
+static uint32_t length = 0;
+
+// СЃС‚СЂРѕРєР° РЅРµ РІР»РµР·Р»Р° РІ Р±СѓС„РµСЂ РёР»Рё РІ РЅРµС‘ РЅРµ РІР»РµР·Р»Рё РІСЃРµ Р°СЂРіСѓРјРµРЅС‚С‹
+static bool overflow = false;
+
+// РєРѕРјР°РЅРґР°, РєРѕС‚РѕСЂСѓСЋ РІРѕР·РІСЂР°С‰Р°СЋС‚ handle: Р¶РёРІС‘С‚ РґРѕ СЃР»РµРґСѓСЋС‰РµРіРѕ РІС‹Р·РѕРІР°
+static command_t command;
+
+void stdio_text_protocol_init(void)
+{
+    length = 0;
+    overflow = false;
+}
+
+// СЃС‚СЂРѕРєР° РґРµР»РёС‚СЃСЏ РЅР° СЃР»РѕРІР° РЅР° РјРµСЃС‚Рµ: РїСЂРѕР±РµР»С‹ Р·Р°РјРµРЅСЏСЋС‚СЃСЏ РЅСѓР»РµРІС‹РјРё
+// СЃРёРјРІРѕР»Р°РјРё, РІ РїРѕР»СЏ СЃС‚СЂСѓРєС‚СѓСЂС‹ Р·Р°РїРёСЃС‹РІР°СЋС‚СЃСЏ СѓРєР°Р·Р°С‚РµР»Рё РЅР° РЅР°С‡Р°Р»Р° СЃР»РѕРІ
+static const command_t *parse_line(void)
+{
+    command.name = NULL;
+    command.argc = 0;
+    command.tail = NULL;
+
+    char *p = line;
+    while (*p != '\0')
+    {
+        while (*p == ' ')
+        {
+            *p = '\0';
+            p++;
+        }
+
+        if (*p == '\0')
+            break;
+
+        char *word = p;
+        while (*p != '\0' && *p != ' ')
+            p++;
+
+        if (command.name == NULL)
+        {
+            command.name = word;
+        }
+        else if (command.argc < STDIO_TEXT_PROTOCOL_MAX_ARGS)
+        {
+            command.argv[command.argc] = word;
+            command.argc++;
+        }
+        else if (command.tail == NULL)
+        {
+            // РІСЃС‘ РїРѕСЃР»Рµ С‡РµС‚РІС‘СЂС‚РѕРіРѕ Р°СЂРіСѓРјРµРЅС‚Р° вЂ” РѕРґРёРЅ С…РІРѕСЃС‚,
+            // РІРЅСѓС‚СЂРµРЅРЅРёРµ РїСЂРѕР±РµР»С‹ РІ РЅС‘Рј СЃРѕС…СЂР°РЅСЏСЋС‚СЃСЏ
+            command.tail = word;
+        }
+        else
+        {
+            overflow = true;
+        }
+    }
+
+    command.truncated = overflow;
+    overflow = false;
+    length = 0;
+
+    return &command;
+}
+
+const command_t *stdio_text_protocol_handle_with_tail(void)
+{
+    int symbol = getchar_timeout_us(0);
+
+    // РЅРµС‚ СЃРёРјРІРѕР»Р° вЂ” РєРѕРјР°РЅРґР° РµС‰С‘ РЅРµ РіРѕС‚РѕРІР°
+    if (symbol == PICO_ERROR_TIMEOUT)
+    {
+        return NULL;
+    }
+
+    // РєРѕРЅРµС† СЃС‚СЂРѕРєРё: РїСѓСЃС‚СѓСЋ СЃС‚СЂРѕРєСѓ РїСЂРѕРїСѓСЃРєР°РµРј, РёРЅР°С‡Рµ РїРµС‡Р°С‚Р°РµРј РїРµСЂРµРІРѕРґ,
+    // РґРµР»РёРј СЃС‚СЂРѕРєСѓ РЅР° СЃР»РѕРІР° Рё РІРѕР·РІСЂР°С‰Р°РµРј РєРѕРјР°РЅРґСѓ
+    if (symbol == '\r' || symbol == '\n')
+    {
+        if (length == 0 && !overflow)
+        {
+            return NULL;
+        }
+
+        putchar('\n');
+
+        if (overflow)
+        {
+            // СЃС‚СЂРѕРєР° РЅРµ РІР»РµР·Р»Р°: РєРѕРјР°РЅРґСѓ РЅРµР»СЊР·СЏ РІС‹РїРѕР»РЅСЏС‚СЊ,
+            // РЅРѕ РЅСѓР¶РЅРѕ РѕС‚РІРµС‚РёС‚СЊ СЃРѕРѕР±С‰РµРЅРёРµРј Рѕ РїРµСЂРµРїРѕР»РЅРµРЅРёРё
+            command.name = NULL;
+            command.argc = 0;
+            command.tail = NULL;
+            command.truncated = true;
+            overflow = false;
+            length = 0;
+            return &command;
+        }
+
+        line[length] = '\0';
+        return parse_line();
+    }
+
+    if (symbol == 0x08 || symbol == 0x7F)
+    {
+        // backspace: СѓР±СЂР°С‚СЊ СЃРёРјРІРѕР» Рё СЃС‚РµСЂРµС‚СЊ РµРіРѕ СЃ СЌРєСЂР°РЅР°
+        if (length != 0)
+        {
+            length--;
+            fputs("\b \b", stdout);
+        }
+        return NULL;
+    }
+
+    if (symbol >= 0x20 && symbol <= 0x7E)
+    {
+        if (length < sizeof line - 1)
+        {
+            line[length] = (char)symbol;
+            length++;
+            putchar(symbol);
+        }
+        else
+        {
+            overflow = true;
+        }
+    }
+
+    return NULL;
+}
+
+const command_t *stdio_text_protocol_handle(void)
+{
+    return stdio_text_protocol_handle_with_tail();
+}
+
