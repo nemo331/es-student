@@ -12,6 +12,7 @@ add_subdirectory(../libs/stdio-text-protocol stdio-text-protocol)
 add_subdirectory(../libs/api api)
 add_subdirectory(../libs/interfaces interfaces)
 add_subdirectory(../libs/ili9341 ili9341)
+add_subdirectory(../libs/display display)
 
 add_library(platform STATIC platform/platform.c)
 target_include_directories(platform PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -21,15 +22,16 @@ target_link_libraries(platform PUBLIC pif PRIVATE hardware_spi pico_stdlib)
 
 add_library(middleware STATIC middleware/middleware.c)
 target_include_directories(middleware PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(middleware PUBLIC ili9341 pif)
+target_link_libraries(middleware PUBLIC ili9341 pif display)
 
 add_executable(${PROJECT_NAME}
     main.c
     api-callbacks.c
     api-parser/api-parser.c
+    ui/ui.c
 )
 target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(${PROJECT_NAME} PRIVATE api platform middleware ili9341 pif pico_stdlib)
+target_link_libraries(${PROJECT_NAME} PRIVATE api platform middleware ili9341 display pif pico_stdlib)
 
 pico_enable_stdio_usb(${PROJECT_NAME} 1)
 pico_enable_stdio_uart(${PROJECT_NAME} 0)

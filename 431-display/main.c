@@ -2,11 +2,14 @@
 #include "api-callbacks.h"
 #include "platform/platform.h"
 #include "middleware/middleware.h"
+#include "ui/ui.h"
 
 int main(void)
 {
     pif_t *pif = platform_init();
     middleware_t *middleware = middleware_init(pif);
+
+    ui_bands(&middleware->display);
 
     api_init(middleware);
     stdio_text_protocol_init();

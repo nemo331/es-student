@@ -1,17 +1,18 @@
-#include "ui/ui.h"
+#include "ui.h"
 
-#include <stddef.h>
-
+// три вертикальные полосы слева направо: красная, зелёная, синяя
 bool ui_bands(const display_mif_t *display)
 {
-    if (display == NULL)
-        return false;
+    const uint16_t band = display->width / 3;
 
-    uint16_t band = display->width / 3;
+    const display_mif_color_t red = 0xFF0000;
+    const display_mif_color_t green = 0x00FF00;
+    const display_mif_color_t blue = 0x0000FF;
 
-    display->fill(display->context, 0, 0, band, display->height, 0xFF0000);
-    display->fill(display->context, band, 0, band, display->height, 0x00FF00);
-    display->fill(display->context, 2 * band, 0, display->width - 2 * band, display->height, 0x0000FF);
-
-    return true;
+    return display->fill(display->context, 0, 0,
+                         band, display->height, red) &&
+           display->fill(display->context, band, 0,
+                         band, display->height, green) &&
+           display->fill(display->context, band * 2, 0,
+                         display->width - band * 2, display->height, blue);
 }
