@@ -3,6 +3,7 @@
 #include "api-parser/api-parser.h"
 
 #include "display/display.h"
+#include "display/display-geometry.h"
 #include "middleware/middleware.h"
 
 #include <stdio.h>
@@ -113,7 +114,6 @@ static void screen_command(const command_t *command)
 {
     display_mif_color_t rgb;
 
-    // сначала аргументы, затем доступность дисплея
     if (!api_parse_screen(command, &rgb))
     {
         puts("ERR_ARGS");
@@ -135,6 +135,122 @@ static void screen_command(const command_t *command)
     puts("OK");
 }
 
+static void pixel_command(const command_t *command)
+{
+    uint16_t x;
+    uint16_t y;
+    display_mif_color_t rgb;
+
+    if (!api_parse_pixel(command, &x, &y, &rgb))
+    {
+        puts("ERR_ARGS");
+        return;
+    }
+
+    if (display == NULL)
+    {
+        puts("ERR_DISPLAY");
+        return;
+    }
+
+        if (!display_pixel(display, x, y, rgb))
+    {
+        puts("ERR_DISPLAY");
+        return;
+    }
+
+    puts("OK");
+}
+
+static void line_command(const command_t *command)
+{
+    uint16_t x;
+    uint16_t y;
+    uint16_t end_x;
+    uint16_t end_y;
+    display_mif_color_t rgb;
+
+    if (!api_parse_shape(command, &x, &y, &end_x, &end_y, &rgb))
+    {
+        puts("ERR_ARGS");
+        return;
+    }
+
+    if (display == NULL)
+    {
+        puts("ERR_DISPLAY");
+        return;
+    }
+
+    if (!display_line(display, x, y, end_x, end_y, rgb))
+    {
+        puts("ERR_DISPLAY");
+        return;
+    }
+
+    puts("OK");
+}
+
+// контур как образец обработчика: сначала аргументы, затем доступность
+// дисплея и рисование; сбой заливки — ERR_DISPLAY
+static void rect_command(const command_t *command)
+{
+    uint16_t x;
+    uint16_t y;
+    uint16_t width;
+    uint16_t height;
+    display_mif_color_t rgb;
+
+    if (!api_parse_shape(command, &x, &y, &width, &height, &rgb))
+    {
+        puts("ERR_ARGS");
+        return;
+    }
+
+    if (display == NULL)
+    {
+        puts("ERR_DISPLAY");
+        return;
+    }
+
+    if (!display_rect(display, x, y, width, height, rgb))
+    {
+        puts("ERR_DISPLAY");
+        return;
+    }
+
+    puts("OK");
+}
+
+static void frect_command(const command_t *command)
+{
+    uint16_t x;
+    uint16_t y;
+    uint16_t width;
+    uint16_t height;
+    display_mif_color_t rgb;
+
+    if (!api_parse_shape(command, &x, &y, &width, &height, &rgb))
+    {
+        puts("ERR_ARGS");
+        return;
+    }
+
+    if (display == NULL)
+    {
+        puts("ERR_DISPLAY");
+        return;
+    }
+
+    if (!display_frect(display, x, y, width, height, rgb))
+    {
+        puts("ERR_DISPLAY");
+        return;
+    }
+
+    puts("OK");
+}
+
 const api_command_t api_commands[] = {
     {"version", "show firmware name", version_command},
     {"disp_test_bus", "check SPI connection", test_bus_command},
@@ -142,6 +258,10 @@ const api_command_t api_commands[] = {
     {"disp_size", "screen size", size_command},
     {"disp_backlight", "<0|1>", backlight_command},
     {"disp_screen", "<0xRRGGBB>", screen_command},
+    {"disp_px", "<x> <y> <0xRRGGBB>", pixel_command},
+    {"disp_line", "<x1> <y1> <x2> <y2> <0xRRGGBB>", line_command},
+    {"disp_rect", "<x> <y> <w> <h> <0xRRGGBB>", rect_command},
+    {"disp_frect", "<x> <y> <w> <h> <0xRRGGBB>", frect_command},
 };
 
 const uint32_t api_command_count = sizeof api_commands / sizeof api_commands[0];
