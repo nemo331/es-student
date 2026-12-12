@@ -13,7 +13,7 @@
 // что строка принята не целиком
 typedef struct {
     const char *name;     // первое слово — имя команды
-    char *argv[STDIO_TEXT_PROTOCOL_MAX_ARGS];
+    const char *argv[STDIO_TEXT_PROTOCOL_MAX_ARGS];
     uint32_t argc;   // число аргументов
     char *tail;      // остаток строки после следующего пробела (п4.3.3)
     bool truncated;  // строка не влезла в буфер или в неё не влезли все аргументы
