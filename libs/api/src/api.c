@@ -6,15 +6,15 @@
 
 void api_handle(const command_t *command)
 {
-    // команда принята не целиком — выполнять нельзя
+    // строка не влезла в буфер или в неё не влезли все аргументы:
+    // команда не разбирается и не передаётся обработчикам
     if (command->truncated)
     {
-        printf("error: command longer than 63 characters or 4 arguments\n");
+        puts("error: command longer than 127 characters or 8 arguments");
         return;
     }
 
-    // help выполняет механизм: печатает каждую команду таблицы с её справкой,
-    // начиная с help
+    // справка: список всех команд с описаниями
     if (strcmp(command->name, "help") == 0)
     {
         for (uint32_t i = 0; i < api_command_count; i++)
@@ -25,12 +25,12 @@ void api_handle(const command_t *command)
         return;
     }
 
-    // ищем команду в таблице
+    // поиск команды в таблице и вызов её обработчика
     for (uint32_t i = 0; i < api_command_count; i++)
     {
         if (strcmp(command->name, api_commands[i].name) == 0)
         {
-            api_commands[i].callback(command);
+             api_commands[i].callback(command);
             return;
         }
     }

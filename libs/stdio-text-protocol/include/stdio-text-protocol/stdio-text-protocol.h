@@ -3,31 +3,25 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define STDIO_TEXT_PROTOCOL_LINE_SIZE 64
-#define STDIO_TEXT_PROTOCOL_MAX_ARGS 4
+// буфер на 128 байт: до 127 символов строки и нулевой в конце
+#define STDIO_TEXT_PROTOCOL_LINE_SIZE 128
 
-// команда, принятая из одной строки
-typedef struct
-{
-    const char *name;
-    uint32_t argc;
-    const char *argv[STDIO_TEXT_PROTOCOL_MAX_ARGS];
+// до восьми аргументов в команде
+#define STDIO_TEXT_PROTOCOL_MAX_ARGS 8
 
-    // текст после четвёртого аргумента, NULL если его нет;
-    // живёт до следующего вызова, как и вся команда
-    const char *tail;
-
-    // строка длиннее буфера или аргументов больше, чем помещается:
-    // команда принята не целиком, выполнять её нельзя
-    bool truncated;
+typedef struct {
+    char *name;      // первое слово — имя команды
+    char *argv[STDIO_TEXT_PROTOCOL_MAX_ARGS];
+    uint8_t argc;
+    char *tail;      // остаток после следующего пробела
+    bool truncated;  // строка не влезла в буфер или в неё не влезли все аргументы
 } command_t;
 
 void stdio_text_protocol_init(void);
 
-// Читает один символ, не ожидая его. Когда строка закончена, возвращает
-// команду, иначе NULL. Команда действительна до следующего вызова.
 const command_t *stdio_text_protocol_handle(void);
 
-// как handle(), но остаток строки после четвёртого аргумента
-// сохраняется в command.tail
 const command_t *stdio_text_protocol_handle_with_tail(void);
+
+// true, если в последней разобранной строке кавычки записаны неверно
+bool stdio_text_protocol_error(void);

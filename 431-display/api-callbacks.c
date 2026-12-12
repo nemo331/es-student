@@ -7,6 +7,7 @@
 #include "middleware/middleware.h"
 
 #include <stdio.h>
+#include "display/display-text.h"   // рядом с остальными include
 
 static const ili9341_driver_t *ili9341 = NULL;
 static const display_mif_t *display = NULL;
@@ -251,6 +252,36 @@ static void frect_command(const command_t *command)
     puts("OK");
 }
 
+static void text_command(const command_t *command)
+{
+    uint16_t x;
+    uint16_t y;
+    display_mif_color_t fg;
+    display_mif_color_t bg;
+    const char *text;
+
+    if (!api_parse_text(command, &x, &y, &fg, &bg, &text))
+    {
+        puts("ERR_ARGS");
+        return;
+    }
+
+    if (display == NULL)
+    {
+        puts("ERR_DISPLAY");
+        return;
+    }
+
+    if (!disp_text(display, x, y, fg, bg, text))
+    {
+        puts("ERR_DISPLAY");
+        return;
+    }
+
+    puts("OK");
+}
+
+
 const api_command_t api_commands[] = {
     {"version", "show firmware name", version_command},
     {"disp_test_bus", "check SPI connection", test_bus_command},
@@ -262,6 +293,8 @@ const api_command_t api_commands[] = {
     {"disp_line", "<x1> <y1> <x2> <y2> <0xRRGGBB>", line_command},
     {"disp_rect", "<x> <y> <w> <h> <0xRRGGBB>", rect_command},
     {"disp_frect", "<x> <y> <w> <h> <0xRRGGBB>", frect_command},
+    {"disp_text", "<x> <y> <fg> <bg> <text>", text_command},
+
 };
 
 const uint32_t api_command_count = sizeof api_commands / sizeof api_commands[0];

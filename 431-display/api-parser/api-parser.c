@@ -56,9 +56,6 @@ static bool read_color(const char *text, display_mif_color_t *rgb)
     return true;
 }
 
-// разбор пары координат
-
-
 bool api_parse_backlight(const command_t *command, bool *enabled)
 {
     if (command->argc != 1)
@@ -95,11 +92,10 @@ bool api_parse_pixel(const command_t *command, uint16_t *x, uint16_t *y,
     return read_color(command->argv[2], rgb);
 }
 
-
 bool api_parse_shape(const command_t *command, uint16_t *x, uint16_t *y,
                      uint16_t *a, uint16_t *b, display_mif_color_t *rgb)
 {
-    if (command->argc != 4 || command->tail == NULL)
+    if (command->argc != 5)
         return false;
 
     if (!coordinate(command->argv[0], x))
@@ -114,5 +110,28 @@ bool api_parse_shape(const command_t *command, uint16_t *x, uint16_t *y,
     if (!coordinate(command->argv[3], b))
         return false;
 
-    return read_color(command->tail, rgb);
+    return read_color(command->argv[4], rgb);
+}
+
+bool api_parse_text(const command_t *command, uint16_t *x, uint16_t *y,
+                    display_mif_color_t *fg, display_mif_color_t *bg,
+                    const char **text)
+{
+    if (command->argc != 5)
+        return false;
+
+    if (!coordinate(command->argv[0], x))
+        return false;
+
+    if (!coordinate(command->argv[1], y))
+        return false;
+
+    if (!read_color(command->argv[2], fg))
+        return false;
+
+    if (!read_color(command->argv[3], bg))
+        return false;
+
+    *text = command->argv[4];
+    return true;
 }
