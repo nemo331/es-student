@@ -1,0 +1,24 @@
+задание: 5.1.1
+проект: 511-weather-station
+устройство: 2e8a:000a
+серийный номер: 5303284740DF8F1C
+порт: COM7
+начало: 2026-12-14T23:03:13
+   0.001 --> version
+   0.006 <-- version
+   0.011 <-- OK 511-weather-station
+   0.013 --> help
+   0.017 <-- help
+   0.024 <-- version          show firmware name
+   0.042 <-- measure          show last temperature, pressure and humidity
+   0.051 <-- time_set         set date and time YYYY-MM-DD HH:MM:SS
+   0.374 --> measure 1
+   0.375 <-- measure 1
+   0.376 <-- ERR_ARGS
+   0.377 --> measure
+   0.405 <-- measure
+   0.407 <-- OK 26.5 C, 762 mm Hg, 36.5 %RH
+   0.408 --> time_set 2026-12-09 16:20:30
+   0.411 <-- time_set 2026-12-09 16:20:30
+   0.496 <-- OK
+   0.502 Проверка 5.1.1 пройдена
